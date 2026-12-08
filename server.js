@@ -46,6 +46,15 @@ function addJob({ profiles = [], callbackUrl = '', label = '', callbackEach = fa
   log(`+ ${job.id} (${source}) ${items.length} profile`);
   return job;
 }
+const csvCell = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+function toCsv(job) {
+  const cols = ['url', 'status', 'name', 'headline', 'connections', 'about', 'experience', 'error', 'meta'];
+  const rows = job.items.map(i => { const r = i.result || {}; return [i.url, i.status, r.name, r.headline, r.connections, r.about,
+    (r.experience || []).map(e => `${e.title} | ${e.company} | ${e.dates}${e.duration ? ' (' + e.duration + ')' : ''}`).join('\n'), i.error, i.meta ? JSON.stringify(i.meta) : '']; });
+  return '\ufeff' + [cols.join(','), ...rows.map(r => r.map(csvCell).join(','))].join('\r\n');
+}
+const BASE = (process.env.PUBLIC_URL || (process.env.RAILWAY_PUBLIC_DOMAIN ? 'https://' + process.env.RAILWAY_PUBLIC_DOMAIN : '')).replace(/\/+$/, '');
+const csvUrl = j => `${BASE}/jobs/${j.id}/csv`;
 const flat = (j, i) => ({ url: i.url, status: i.status, error: i.error, meta: i.meta, ...(i.result || {}) });
 async function postJSON(url, body) {
   try { const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); log('callback', r.status, url); }
@@ -55,7 +64,7 @@ function finishIfDone(job) {
   if (job.items.some(i => i.status === 'queued' || i.status === 'running')) { job.status = 'running'; return; }
   if (job.status === 'done') return;
   job.status = 'done'; job.finishedAt = Date.now();
-  if (job.callbackUrl) postJSON(job.callbackUrl, { event: 'job.done', jobId: job.id, label: job.label, results: job.items.map(i => flat(job, i)) });
+  if (job.callbackUrl) postJSON(job.callbackUrl, { event: 'job.done', jobId: job.id, label: job.label, csvUrl: csvUrl(job), csv: toCsv(job), results: job.items.map(i => flat(job, i)) });
 }
 
 const send = (res, code, obj) => {
@@ -122,11 +131,19 @@ http.createServer(async (req, res) => {
       const b = await readBody(req);
       const profiles = Array.isArray(b) ? b : b.profiles || b.urls || [];
       const job = addJob({ profiles, callbackUrl: b.callbackUrl || '', label: b.label || '', callbackEach: !!b.callbackEach });
-      return send(res, 202, { jobId: job.id, queued: job.items.length, statusUrl: `/jobs/${job.id}` });
+      return send(res, 202, { jobId: job.id, queued: job.items.length, statusUrl: `${BASE}/jobs/${job.id}`, csvUrl: csvUrl(job) });
     }
     if (req.method === 'GET' && p === '/jobs') return send(res, 200, state.jobs.map(j => ({ id: j.id, label: j.label, status: j.status, total: j.items.length, done: j.items.filter(i => i.status === 'done').length, createdAt: j.createdAt })));
+    const mc = p.match(/^\/jobs\/([\w]+)\/csv$/) || p.match(/^\/jobs\/([\w]+)\.csv$/);
+    if (mc && req.method === 'GET') {
+      const j = state.jobs.find(x => x.id === mc[1]);
+      if (!j) return send(res, 404, { error: 'Không thấy job' });
+      const name = (j.label || j.id).replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || j.id;
+      res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="${name}.csv"`, 'x-job-status': j.status, 'access-control-allow-origin': '*' });
+      return res.end(toCsv(j));
+    }
     const m = p.match(/^\/jobs\/([\w]+)$/);
-    if (m && req.method === 'GET') { const j = state.jobs.find(x => x.id === m[1]); return j ? send(res, 200, { id: j.id, label: j.label, status: j.status, createdAt: j.createdAt, results: j.items.map(i => flat(j, i)) }) : send(res, 404, { error: 'Không thấy job' }); }
+    if (m && req.method === 'GET') { const j = state.jobs.find(x => x.id === m[1]); return j ? send(res, 200, { id: j.id, label: j.label, status: j.status, createdAt: j.createdAt, csvUrl: csvUrl(j), results: j.items.map(i => flat(j, i)) }) : send(res, 404, { error: 'Không thấy job' }); }
     if (m && req.method === 'DELETE') { state.jobs = state.jobs.filter(x => x.id !== m[1]); save(); return send(res, 200, { ok: true }); }
     send(res, 404, { error: 'Not found' });
   } catch (e) { send(res, 400, { error: e.message }); }
