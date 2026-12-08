@@ -1,0 +1,133 @@
+// F.Scout Hub — webhook + hàng đợi chạy trên Railway.
+// App ngoài gửi list profile vào đây; worker trên Mac lấy job về quét rồi gửi kết quả lên.
+'use strict';
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+
+const PORT = Number(process.env.PORT || 8080);
+const API_KEY = process.env.API_KEY || '';        // cho app ngoài gửi job / đọc kết quả
+const WORKER_KEY = process.env.WORKER_KEY || '';  // cho worker trên Mac
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
+const DB = path.join(DATA_DIR, 'state.json');
+fs.mkdirSync(DATA_DIR, { recursive: true });
+
+const log = (...a) => console.log(new Date().toISOString(), ...a);
+let state = { jobs: [], paused: false, pauseReason: '', worker: {} };
+try { state = { ...state, ...JSON.parse(fs.readFileSync(DB, 'utf8')) }; } catch {}
+let dirty = false;
+const save = () => { dirty = true; };
+setInterval(() => { if (!dirty) return; dirty = false; fs.writeFileSync(DB + '.tmp', JSON.stringify(state)); fs.renameSync(DB + '.tmp', DB); }, 1000);
+
+// item đang "running" quá 10 phút mà worker không trả kết quả → trả về hàng đợi
+setInterval(() => {
+  const now = Date.now();
+  for (const j of state.jobs) for (const it of j.items)
+    if (it.status === 'running' && now - (it.claimedAt || 0) > 10 * 60000) { it.status = 'queued'; save(); }
+}, 30000);
+
+function normUrl(u) {
+  const s = String(typeof u === 'object' && u ? u.url || u.linkedin || '' : u || '').trim();
+  const m = s.match(/(?:linkedin\.com\/)?in\/([^/?#\s]+)/i);
+  return m ? `https://www.linkedin.com/in/${decodeURIComponent(m[1]).replace(/\/$/, '')}/` : null;
+}
+function addJob({ profiles = [], callbackUrl = '', label = '', callbackEach = false, source = 'webhook' }) {
+  const seen = new Set(), items = [];
+  for (const p of profiles) {
+    const url = normUrl(p);
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    items.push({ url, meta: typeof p === 'object' ? p : null, status: 'queued', result: null, error: '' });
+  }
+  if (!items.length) throw new Error('Không có URL profile hợp lệ (cần dạng linkedin.com/in/...)');
+  const job = { id: 'job_' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), label, source, callbackUrl, callbackEach, createdAt: Date.now(), status: 'queued', items };
+  state.jobs.unshift(job); save();
+  log(`+ ${job.id} (${source}) ${items.length} profile`);
+  return job;
+}
+const flat = (j, i) => ({ url: i.url, status: i.status, error: i.error, meta: i.meta, ...(i.result || {}) });
+async function postJSON(url, body) {
+  try { const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); log('callback', r.status, url); }
+  catch (e) { log('callback lỗi', url, e.message); }
+}
+function finishIfDone(job) {
+  if (job.items.some(i => i.status === 'queued' || i.status === 'running')) { job.status = 'running'; return; }
+  if (job.status === 'done') return;
+  job.status = 'done'; job.finishedAt = Date.now();
+  if (job.callbackUrl) postJSON(job.callbackUrl, { event: 'job.done', jobId: job.id, label: job.label, results: job.items.map(i => flat(job, i)) });
+}
+
+const send = (res, code, obj) => {
+  res.writeHead(code, { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type,x-api-key,x-worker-key', 'access-control-allow-methods': 'GET,POST,DELETE,OPTIONS' });
+  res.end(code === 204 ? '' : JSON.stringify(obj));
+};
+const readBody = req => new Promise((ok, bad) => {
+  let b = ''; req.on('data', c => { b += c; if (b.length > 5e6) req.destroy(); });
+  req.on('end', () => { try { ok(b ? JSON.parse(b) : {}); } catch { bad(new Error('JSON không hợp lệ')); } });
+});
+const eq = (a, b) => !!a && !!b && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+
+http.createServer(async (req, res) => {
+  try {
+    if (req.method === 'OPTIONS') return send(res, 204);
+    const u = new URL(req.url, 'http://x');
+    const p = u.pathname.replace(/\/+$/, '') || '/';
+    const w = state.worker || {};
+    if (p === '/' || p === '/health') return send(res, 200, { ok: true, service: 'fscout-hub', paused: state.paused, pauseReason: state.pauseReason, workerOnline: Date.now() - (w.heartbeat || 0) < 60000, queued: state.jobs.reduce((n, j) => n + j.items.filter(i => i.status === 'queued').length, 0) });
+
+    // ---- worker (Mac) ----
+    if (p.startsWith('/worker/')) {
+      if (!eq(req.headers['x-worker-key'], WORKER_KEY)) return send(res, 401, { error: 'Sai x-worker-key' });
+      const b = req.method === 'POST' ? await readBody(req) : {};
+      state.worker = { ...w, heartbeat: Date.now(), info: b.info || w.info };
+      if (p === '/worker/heartbeat') { save(); return send(res, 200, { ok: true, paused: state.paused }); }
+      if (p === '/worker/claim') {
+        if (state.paused) { save(); return send(res, 200, { item: null, paused: true }); }
+        const job = state.jobs.slice().reverse().find(j => j.items.some(i => i.status === 'queued'));
+        if (!job) { save(); return send(res, 200, { item: null }); }
+        const idx = job.items.findIndex(i => i.status === 'queued');
+        job.items[idx].status = 'running'; job.items[idx].claimedAt = Date.now(); job.status = 'running'; save();
+        return send(res, 200, { item: { jobId: job.id, idx, url: job.items[idx].url } });
+      }
+      if (p === '/worker/result') {
+        const job = state.jobs.find(j => j.id === b.jobId);
+        const it = job?.items[b.idx];
+        if (!it) return send(res, 404, { error: 'Không thấy item' });
+        if (b.auth) { it.status = 'queued'; save(); return send(res, 200, { ok: true }); }
+        it.status = b.status === 'done' ? 'done' : 'error';
+        it.result = b.result || null; it.error = b.error || '';
+        if (it.status === 'done' && job.callbackUrl && job.callbackEach) postJSON(job.callbackUrl, { event: 'profile.done', jobId: job.id, label: job.label, profile: it.result, meta: it.meta });
+        finishIfDone(job); save();
+        return send(res, 200, { ok: true });
+      }
+      if (p === '/worker/state') return send(res, 200, state); // worker mirror về Mac cho app F.Scout
+      if (p === '/worker/command') { // lệnh từ app F.Scout qua worker
+        if (b.type === 'scan') { const j = addJob({ ...b, source: 'app' }); return send(res, 200, { jobId: j.id }); }
+        if (b.type === 'pause') { state.paused = true; state.pauseReason = b.reason || 'Tạm dừng thủ công'; }
+        if (b.type === 'resume') { state.paused = false; state.pauseReason = ''; }
+        if (b.type === 'retry') for (const j of state.jobs) for (const i of j.items) if (i.status === 'error' && (!b.jobId || j.id === b.jobId)) { i.status = 'queued'; j.status = 'queued'; }
+        if (b.type === 'requeue') for (const j of state.jobs) for (const i of j.items) if (b.urls?.includes(i.url) && i.status === 'done') { i.status = 'queued'; i.result = null; j.status = 'queued'; }
+        if (b.type === 'clear') state.jobs = state.jobs.filter(j => j.status !== 'done');
+        if (b.type === 'cancel') state.jobs = state.jobs.filter(j => j.id !== b.jobId);
+        save(); return send(res, 200, { ok: true });
+      }
+      return send(res, 404, { error: 'Not found' });
+    }
+
+    // ---- app ngoài ----
+    const key = req.headers['x-api-key'] || u.searchParams.get('key');
+    if (!eq(key, API_KEY)) return send(res, 401, { error: 'Sai hoặc thiếu x-api-key' });
+    if (req.method === 'POST' && p === '/scan') {
+      const b = await readBody(req);
+      const profiles = Array.isArray(b) ? b : b.profiles || b.urls || [];
+      const job = addJob({ profiles, callbackUrl: b.callbackUrl || '', label: b.label || '', callbackEach: !!b.callbackEach });
+      return send(res, 202, { jobId: job.id, queued: job.items.length, statusUrl: `/jobs/${job.id}` });
+    }
+    if (req.method === 'GET' && p === '/jobs') return send(res, 200, state.jobs.map(j => ({ id: j.id, label: j.label, status: j.status, total: j.items.length, done: j.items.filter(i => i.status === 'done').length, createdAt: j.createdAt })));
+    const m = p.match(/^\/jobs\/([\w]+)$/);
+    if (m && req.method === 'GET') { const j = state.jobs.find(x => x.id === m[1]); return j ? send(res, 200, { id: j.id, label: j.label, status: j.status, createdAt: j.createdAt, results: j.items.map(i => flat(j, i)) }) : send(res, 404, { error: 'Không thấy job' }); }
+    if (m && req.method === 'DELETE') { state.jobs = state.jobs.filter(x => x.id !== m[1]); save(); return send(res, 200, { ok: true }); }
+    send(res, 404, { error: 'Not found' });
+  } catch (e) { send(res, 400, { error: e.message }); }
+}).listen(PORT, () => log(`fscout-hub on :${PORT}`, API_KEY ? '' : '(CẢNH BÁO: chưa đặt API_KEY)', WORKER_KEY ? '' : '(CẢNH BÁO: chưa đặt WORKER_KEY)'));

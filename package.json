@@ -1,0 +1,9 @@
+{
+  "name": "fscout-hub",
+  "version": "1.0.0",
+  "private": true,
+  "description": "F.Scout webhook + job queue (Railway). Worker on the Mac claims jobs and posts results back.",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=20" }
+}
