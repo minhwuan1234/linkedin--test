@@ -168,11 +168,12 @@ http.createServer(async (req, res) => {
       res.write('﻿' + COLS.join(',') + '\r\n');
       const sent = new Set();
       const flush = () => job.items.forEach((it, k) => { if ((it.status === 'done' || it.status === 'error') && !sent.has(k)) { sent.add(k); res.write(csvRow(it) + '\r\n'); log('stream gửi dòng', `${sent.size}/${job.items.length}`, job.id); } });
-      const fin = () => { flush(); if (job.status === 'done' || sent.size === job.items.length) { off(); res.end(); log('stream xong', job.id); } };
+      const fin = () => { flush(); if (job.status === 'done' || sent.size === job.items.length) { off(); clearInterval(ka); res.end(); log('stream xong', job.id); } };
       const list = streams.get(job.id) || streams.set(job.id, []).get(job.id);
       const fn = () => setImmediate(fin);
       const off = () => { const i = list.indexOf(fn); if (i >= 0) list.splice(i, 1); };
-      list.push(fn); res.on('close', () => { off(); if (job.status !== 'done') log('stream đứt giữa chừng', job.id); });
+      const ka = setInterval(() => { try { res.write('\r\n'); } catch {} }, +process.env.KA_MS || 15000);
+      list.push(fn); res.on('close', () => { off(); clearInterval(ka); if (job.status !== 'done') log('stream đứt giữa chừng', job.id); });
       fin();
       return;
     }
