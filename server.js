@@ -167,12 +167,12 @@ http.createServer(async (req, res) => {
       res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="${name}.csv"`, 'x-job-id': job.id, 'cache-control': 'no-cache', 'x-accel-buffering': 'no', 'access-control-allow-origin': '*', 'access-control-expose-headers': 'x-job-id' });
       res.write('﻿' + COLS.join(',') + '\r\n');
       const sent = new Set();
-      const flush = () => job.items.forEach((it, k) => { if ((it.status === 'done' || it.status === 'error') && !sent.has(k)) { sent.add(k); res.write(csvRow(it) + '\r\n'); } });
-      const fin = () => { flush(); if (job.status === 'done' || sent.size === job.items.length) { off(); res.end(); } };
+      const flush = () => job.items.forEach((it, k) => { if ((it.status === 'done' || it.status === 'error') && !sent.has(k)) { sent.add(k); res.write(csvRow(it) + '\r\n'); log('stream gửi dòng', `${sent.size}/${job.items.length}`, job.id); } });
+      const fin = () => { flush(); if (job.status === 'done' || sent.size === job.items.length) { off(); res.end(); log('stream xong', job.id); } };
       const list = streams.get(job.id) || streams.set(job.id, []).get(job.id);
       const fn = () => setImmediate(fin);
       const off = () => { const i = list.indexOf(fn); if (i >= 0) list.splice(i, 1); };
-      list.push(fn); res.on('close', off);
+      list.push(fn); res.on('close', () => { off(); if (job.status !== 'done') log('stream đứt giữa chừng', job.id); });
       fin();
       return;
     }
