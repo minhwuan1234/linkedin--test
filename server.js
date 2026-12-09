@@ -32,7 +32,7 @@ function normUrl(u) {
   const m = s.match(/(?:linkedin\.com\/)?in\/([^/?#\s]+)/i);
   return m ? `https://www.linkedin.com/in/${decodeURIComponent(m[1]).replace(/\/$/, '')}/` : null;
 }
-function addJob({ profiles = [], callbackUrl = '', label = '', callbackEach = false, source = 'webhook' }) {
+function addJob({ profiles = [], callbackUrl = '', label = '', callbackEach = false, email = [], source = 'webhook' }) {
   const seen = new Set(), items = [];
   for (const p of profiles) {
     const url = normUrl(p);
@@ -41,7 +41,7 @@ function addJob({ profiles = [], callbackUrl = '', label = '', callbackEach = fa
     items.push({ url, meta: typeof p === 'object' ? p : null, status: 'queued', result: null, error: '' });
   }
   if (!items.length) throw new Error('Không có URL profile hợp lệ (cần dạng linkedin.com/in/...)');
-  const job = { id: 'job_' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), label, source, callbackUrl, callbackEach, createdAt: Date.now(), status: 'queued', items };
+  const job = { id: 'job_' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), label, source, callbackUrl, callbackEach, email, delivery: [], createdAt: Date.now(), status: 'queued', items };
   state.jobs.unshift(job); save();
   log(`+ ${job.id} (${source}) ${items.length} profile`);
   return job;
@@ -56,15 +56,44 @@ function toCsv(job) {
 const BASE = (process.env.PUBLIC_URL || (process.env.RAILWAY_PUBLIC_DOMAIN ? 'https://' + process.env.RAILWAY_PUBLIC_DOMAIN : '')).replace(/\/+$/, '');
 const csvUrl = j => `${BASE}/jobs/${j.id}/csv`;
 const flat = (j, i) => ({ url: i.url, status: i.status, error: i.error, meta: i.meta, ...(i.result || {}) });
-async function postJSON(url, body) {
-  try { const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); log('callback', r.status, url); }
-  catch (e) { log('callback lỗi', url, e.message); }
+const waiters = new Map(); // jobId -> [fn]
+const note = (job, what, ok, detail = '') => { (job.delivery = job.delivery || []).push({ at: Date.now(), what, ok, detail: String(detail).slice(0, 200) }); save(); };
+async function postJSON(url, body, job, what = 'callback') {
+  for (let n = 1; n <= 4; n++) {
+    try {
+      const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(20000) });
+      log(what, r.status, url, 'lần', n);
+      if (r.ok) { if (job) note(job, what, true, `${r.status} ${url}`); return true; }
+    } catch (e) { log(what + ' lỗi', url, e.message, 'lần', n); }
+    await new Promise(r => setTimeout(r, n * 15000));
+  }
+  if (job) note(job, what, false, url);
+  return false;
+}
+async function sendEmail(job) {
+  const to = [].concat(job.email || []).filter(Boolean);
+  if (!to.length) return;
+  const key = process.env.RESEND_API_KEY, from = process.env.MAIL_FROM;
+  if (!key || !from) { note(job, 'email', false, 'Hub chưa đặt RESEND_API_KEY / MAIL_FROM'); return; }
+  const done = job.items.filter(i => i.status === 'done').length;
+  const name = (job.label || job.id).replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || job.id;
+  try {
+    const r = await fetch('https://api.resend.com/emails', {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
+      body: JSON.stringify({ from, to, subject: `F.Scout xong: ${job.label || job.id} (${done}/${job.items.length} profile)`,
+        html: `<p>Đã quét xong <b>${done}/${job.items.length}</b> profile.</p><p>File CSV đính kèm. Tải lại: <a href="${csvUrl(job)}?key=">${csvUrl(job)}</a> (cần x-api-key)</p>`,
+        attachments: [{ filename: name + '.csv', content: Buffer.from(toCsv(job)).toString('base64') }] }), signal: AbortSignal.timeout(30000) });
+    const t = await r.text(); log('email', r.status, to.join(','));
+    note(job, 'email', r.ok, r.ok ? to.join(',') : t);
+  } catch (e) { note(job, 'email', false, e.message); }
 }
 function finishIfDone(job) {
   if (job.items.some(i => i.status === 'queued' || i.status === 'running')) { job.status = 'running'; return; }
   if (job.status === 'done') return;
   job.status = 'done'; job.finishedAt = Date.now();
-  if (job.callbackUrl) postJSON(job.callbackUrl, { event: 'job.done', jobId: job.id, label: job.label, csvUrl: csvUrl(job), csv: toCsv(job), results: job.items.map(i => flat(job, i)) });
+  (waiters.get(job.id) || []).forEach(f => f()); waiters.delete(job.id);
+  if (job.callbackUrl) postJSON(job.callbackUrl, { event: 'job.done', jobId: job.id, label: job.label, csvUrl: csvUrl(job), csv: toCsv(job), results: job.items.map(i => flat(job, i)) }, job);
+  sendEmail(job);
 }
 
 const send = (res, code, obj) => {
@@ -106,7 +135,7 @@ http.createServer(async (req, res) => {
         if (b.auth) { it.status = 'queued'; save(); return send(res, 200, { ok: true }); }
         it.status = b.status === 'done' ? 'done' : 'error';
         it.result = b.result || null; it.error = b.error || '';
-        if (it.status === 'done' && job.callbackUrl && job.callbackEach) postJSON(job.callbackUrl, { event: 'profile.done', jobId: job.id, label: job.label, profile: it.result, meta: it.meta });
+        if (it.status === 'done' && job.callbackUrl && job.callbackEach) postJSON(job.callbackUrl, { event: 'profile.done', jobId: job.id, label: job.label, profile: it.result, meta: it.meta }, null, 'profile.done');
         finishIfDone(job); save();
         return send(res, 200, { ok: true });
       }
@@ -130,8 +159,18 @@ http.createServer(async (req, res) => {
     if (req.method === 'POST' && p === '/scan') {
       const b = await readBody(req);
       const profiles = Array.isArray(b) ? b : b.profiles || b.urls || [];
-      const job = addJob({ profiles, callbackUrl: b.callbackUrl || '', label: b.label || '', callbackEach: !!b.callbackEach });
-      return send(res, 202, { jobId: job.id, queued: job.items.length, statusUrl: `${BASE}/jobs/${job.id}`, csvUrl: csvUrl(job) });
+      const job = addJob({ profiles, callbackUrl: b.callbackUrl || '', label: b.label || '', callbackEach: !!b.callbackEach, email: [].concat(b.email || b.emails || []).filter(Boolean) });
+      const info = { jobId: job.id, queued: job.items.length, statusUrl: `${BASE}/jobs/${job.id}`, csvUrl: csvUrl(job) };
+      if (b.wait === false || u.searchParams.get('wait') === '0') return send(res, 202, info);
+      // chế độ chờ: giữ kết nối, xong thì trả thẳng CSV
+      const max = Math.min(+(b.waitSec || u.searchParams.get('waitSec')) || 270, 280) * 1000;
+      await new Promise(ok => { const t = setTimeout(ok, max); (waiters.get(job.id) || waiters.set(job.id, []).get(job.id)).push(() => { clearTimeout(t); ok(); }); finishIfDone(job); });
+      if (job.status === 'done') {
+        const name = (job.label || job.id).replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || job.id;
+        res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="${name}.csv"`, 'x-job-id': job.id, 'access-control-allow-origin': '*' });
+        return res.end(toCsv(job));
+      }
+      return send(res, 202, { ...info, note: 'Chưa xong trong thời gian chờ, lấy bằng csvUrl hoặc đợi email/callback' });
     }
     if (req.method === 'GET' && p === '/jobs') return send(res, 200, state.jobs.map(j => ({ id: j.id, label: j.label, status: j.status, total: j.items.length, done: j.items.filter(i => i.status === 'done').length, createdAt: j.createdAt })));
     const mc = p.match(/^\/jobs\/([\w]+)\/csv$/) || p.match(/^\/jobs\/([\w]+)\.csv$/);
@@ -143,7 +182,7 @@ http.createServer(async (req, res) => {
       return res.end(toCsv(j));
     }
     const m = p.match(/^\/jobs\/([\w]+)$/);
-    if (m && req.method === 'GET') { const j = state.jobs.find(x => x.id === m[1]); return j ? send(res, 200, { id: j.id, label: j.label, status: j.status, createdAt: j.createdAt, csvUrl: csvUrl(j), results: j.items.map(i => flat(j, i)) }) : send(res, 404, { error: 'Không thấy job' }); }
+    if (m && req.method === 'GET') { const j = state.jobs.find(x => x.id === m[1]); return j ? send(res, 200, { id: j.id, label: j.label, status: j.status, createdAt: j.createdAt, csvUrl: csvUrl(j), delivery: j.delivery || [], results: j.items.map(i => flat(j, i)) }) : send(res, 404, { error: 'Không thấy job' }); }
     if (m && req.method === 'DELETE') { state.jobs = state.jobs.filter(x => x.id !== m[1]); save(); return send(res, 200, { ok: true }); }
     send(res, 404, { error: 'Not found' });
   } catch (e) { send(res, 400, { error: e.message }); }
