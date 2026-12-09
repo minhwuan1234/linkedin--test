@@ -47,12 +47,11 @@ function addJob({ profiles = [], callbackUrl = '', label = '', callbackEach = fa
   return job;
 }
 const csvCell = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
-function toCsv(job) {
-  const cols = ['url', 'status', 'name', 'headline', 'connections', 'about', 'experience', 'error', 'meta'];
-  const rows = job.items.map(i => { const r = i.result || {}; return [i.url, i.status, r.name, r.headline, r.connections, r.about,
-    (r.experience || []).map(e => `${e.title} | ${e.company} | ${e.dates}${e.duration ? ' (' + e.duration + ')' : ''}`).join('\n'), i.error, i.meta ? JSON.stringify(i.meta) : '']; });
-  return '\ufeff' + [cols.join(','), ...rows.map(r => r.map(csvCell).join(','))].join('\r\n');
-}
+const COLS = ['url', 'status', 'name', 'headline', 'connections', 'about', 'experience', 'error', 'meta'];
+const csvRow = i => { const r = i.result || {}; return [i.url, i.status, r.name, r.headline, r.connections, r.about,
+  (r.experience || []).map(e => `${e.title} | ${e.company} | ${e.dates}${e.duration ? ' (' + e.duration + ')' : ''}`).join('\n'), i.error, i.meta ? JSON.stringify(i.meta) : ''].map(csvCell).join(','); };
+function toCsv(job) { return '﻿' + [COLS.join(','), ...job.items.map(csvRow)].join('\r\n'); }
+const streams = new Map(); // jobId -> [fn(idx)]
 const BASE = (process.env.PUBLIC_URL || (process.env.RAILWAY_PUBLIC_DOMAIN ? 'https://' + process.env.RAILWAY_PUBLIC_DOMAIN : '')).replace(/\/+$/, '');
 const csvUrl = j => `${BASE}/jobs/${j.id}/csv`;
 const flat = (j, i) => ({ url: i.url, status: i.status, error: i.error, meta: i.meta, ...(i.result || {}) });
@@ -136,6 +135,7 @@ http.createServer(async (req, res) => {
         it.status = b.status === 'done' ? 'done' : 'error';
         it.result = b.result || null; it.error = b.error || '';
         if (it.status === 'done' && job.callbackUrl && job.callbackEach) postJSON(job.callbackUrl, { event: 'profile.done', jobId: job.id, label: job.label, profile: it.result, meta: it.meta }, null, 'profile.done');
+        (streams.get(job.id) || []).slice().forEach(f => f(b.idx));
         finishIfDone(job); save();
         return send(res, 200, { ok: true });
       }
@@ -162,15 +162,19 @@ http.createServer(async (req, res) => {
       const job = addJob({ profiles, callbackUrl: b.callbackUrl || '', label: b.label || '', callbackEach: !!b.callbackEach, email: [].concat(b.email || b.emails || []).filter(Boolean) });
       const info = { jobId: job.id, queued: job.items.length, statusUrl: `${BASE}/jobs/${job.id}`, csvUrl: csvUrl(job) };
       if (b.wait === false || u.searchParams.get('wait') === '0') return send(res, 202, info);
-      // chế độ chờ: giữ kết nối, xong thì trả thẳng CSV
-      const max = Math.min(+(b.waitSec || u.searchParams.get('waitSec')) || 270, 280) * 1000;
-      await new Promise(ok => { const t = setTimeout(ok, max); (waiters.get(job.id) || waiters.set(job.id, []).get(job.id)).push(() => { clearTimeout(t); ok(); }); finishIfDone(job); });
-      if (job.status === 'done') {
-        const name = (job.label || job.id).replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || job.id;
-        res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="${name}.csv"`, 'x-job-id': job.id, 'access-control-allow-origin': '*' });
-        return res.end(toCsv(job));
-      }
-      return send(res, 202, { ...info, note: 'Chưa xong trong thời gian chờ, lấy bằng csvUrl hoặc đợi email/callback' });
+      // chế độ chờ: trả CSV theo thời gian thực, xong profile nào ghi dòng đó
+      const name = (job.label || job.id).replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || job.id;
+      res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="${name}.csv"`, 'x-job-id': job.id, 'cache-control': 'no-cache', 'x-accel-buffering': 'no', 'access-control-allow-origin': '*', 'access-control-expose-headers': 'x-job-id' });
+      res.write('﻿' + COLS.join(',') + '\r\n');
+      const sent = new Set();
+      const flush = () => job.items.forEach((it, k) => { if ((it.status === 'done' || it.status === 'error') && !sent.has(k)) { sent.add(k); res.write(csvRow(it) + '\r\n'); } });
+      const fin = () => { flush(); if (job.status === 'done' || sent.size === job.items.length) { off(); res.end(); } };
+      const list = streams.get(job.id) || streams.set(job.id, []).get(job.id);
+      const fn = () => setImmediate(fin);
+      const off = () => { const i = list.indexOf(fn); if (i >= 0) list.splice(i, 1); };
+      list.push(fn); res.on('close', off);
+      fin();
+      return;
     }
     if (req.method === 'GET' && p === '/jobs') return send(res, 200, state.jobs.map(j => ({ id: j.id, label: j.label, status: j.status, total: j.items.length, done: j.items.filter(i => i.status === 'done').length, createdAt: j.createdAt })));
     const mc = p.match(/^\/jobs\/([\w]+)\/csv$/) || p.match(/^\/jobs\/([\w]+)\.csv$/);
