@@ -17,6 +17,9 @@ async function post(path, body = {}) {
   return data;
 }
 
+await post('/worker/heartbeat', { info: 'company-search' });
+console.log(`Đã kết nối F.Scout Hub: ${hub}`);
+
 while (true) {
   try {
     const { item } = await post('/worker/search-claim');
