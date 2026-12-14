@@ -161,7 +161,12 @@ http.createServer(async (req, res) => {
     if (req.method === 'GET' && p === '/api/status') {
       const request = state.searchRequests.find(x => x.id === u.searchParams.get('id'));
       if (!request) return send(res, 404, { error: 'Không thấy lượt tìm kiếm' });
-      return send(res, 200, { active: ['queued', 'running'].includes(request.status), status: request.status === 'queued' ? 'Đang chờ worker Mac…' : request.status === 'running' ? 'Đang tìm trên LinkedIn…' : request.status === 'error' ? request.error : `Tìm thấy ${request.companies.length} công ty`, companies: request.companies });
+      const workerOnline = Date.now() - (state.worker?.heartbeat || 0) < 15000;
+      const status = request.status === 'queued'
+        ? workerOnline ? 'Đang chờ worker Mac nhận job…' : 'Worker Mac chưa kết nối. Hãy chạy npm run worker trên Mac.'
+        : request.status === 'running' ? 'Đang tìm trên LinkedIn…'
+        : request.status === 'error' ? request.error : `Tìm thấy ${request.companies.length} công ty`;
+      return send(res, 200, { active: ['queued', 'running'].includes(request.status), workerOnline, status, companies: request.companies });
     }
 
     // ---- worker (Mac) ----
@@ -171,6 +176,7 @@ http.createServer(async (req, res) => {
       state.worker = { ...w, heartbeat: Date.now(), info: b.info || w.info };
       if (p === '/worker/heartbeat') { save(); return send(res, 200, { ok: true, paused: state.paused }); }
       if (p === '/worker/search-claim') {
+        state.worker.heartbeat = Date.now();
         const request = state.searchRequests.find(x => x.status === 'queued');
         if (!request) return send(res, 200, { item: null });
         request.status = 'running'; request.claimedAt = Date.now(); request.claimToken = crypto.randomBytes(16).toString('hex'); save();
