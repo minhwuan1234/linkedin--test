@@ -6,6 +6,7 @@
   "engines": { "node": ">=20" },
   "scripts": {
     "ui": "node ui-server.mjs",
+    "worker": "node worker.mjs",
     "login": "node login.mjs",
     "test": "node --test"
   },

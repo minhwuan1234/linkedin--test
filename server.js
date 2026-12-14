@@ -14,9 +14,10 @@ const DB = path.join(DATA_DIR, 'state.json');
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
-let state = { jobs: [], companySearches: [], paused: false, pauseReason: '', worker: {} };
+let state = { jobs: [], companySearches: [], searchRequests: [], paused: false, pauseReason: '', worker: {} };
 try { state = { ...state, ...JSON.parse(fs.readFileSync(DB, 'utf8')) }; } catch {}
 if (!Array.isArray(state.companySearches)) state.companySearches = [];
+if (!Array.isArray(state.searchRequests)) state.searchRequests = [];
 let dirty = false;
 const save = () => { dirty = true; };
 setInterval(() => { if (!dirty) return; dirty = false; fs.writeFileSync(DB + '.tmp', JSON.stringify(state)); fs.renameSync(DB + '.tmp', DB); }, 1000);
@@ -26,6 +27,13 @@ setInterval(() => {
   const now = Date.now();
   for (const j of state.jobs) for (const it of j.items)
     if (it.status === 'running' && now - (it.claimedAt || 0) > 10 * 60000) { it.status = 'queued'; save(); }
+}, 30000);
+setInterval(() => {
+  for (const request of state.searchRequests) {
+    if (request.status === 'running' && Date.now() - request.claimedAt > 10 * 60000) {
+      request.status = 'queued'; request.claimToken = null; save();
+    }
+  }
 }, 30000);
 
 function normUrl(u) {
@@ -130,6 +138,8 @@ const readBody = req => new Promise((ok, bad) => {
   req.on('end', () => { try { ok(b ? JSON.parse(b) : {}); } catch { bad(new Error('JSON không hợp lệ')); } });
 });
 const eq = (a, b) => !!a && !!b && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+const ui = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8');
+const sendHtml = (res, html) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); res.end(html); };
 
 http.createServer(async (req, res) => {
   try {
@@ -137,7 +147,22 @@ http.createServer(async (req, res) => {
     const u = new URL(req.url, 'http://x');
     const p = u.pathname.replace(/\/+$/, '') || '/';
     const w = state.worker || {};
-    if (p === '/' || p === '/health') return send(res, 200, { ok: true, service: 'fscout-hub', paused: state.paused, pauseReason: state.pauseReason, workerOnline: Date.now() - (w.heartbeat || 0) < 60000, queued: state.jobs.reduce((n, j) => n + j.items.filter(i => i.status === 'queued').length, 0) });
+    if (req.method === 'GET' && p === '/') return sendHtml(res, ui);
+    if (p === '/health') return send(res, 200, { ok: true, service: 'fscout-hub', paused: state.paused, pauseReason: state.pauseReason, workerOnline: Date.now() - (w.heartbeat || 0) < 60000, queued: state.jobs.reduce((n, j) => n + j.items.filter(i => i.status === 'queued').length, 0) });
+    if (req.method === 'POST' && p === '/api/search') {
+      const body = await readBody(req);
+      const keyword = typeof body.keyword === 'string' ? body.keyword.trim() : '';
+      if (!keyword || keyword.length > 200) return send(res, 400, { error: 'Keyword phải dài từ 1 đến 200 ký tự' });
+      if (state.searchRequests.some(x => x.status === 'queued' || x.status === 'running')) return send(res, 409, { error: 'Đang có lượt tìm kiếm chạy' });
+      const request = { id: 'search_' + Date.now().toString(36) + crypto.randomBytes(3).toString('hex'), keyword, status: 'queued', createdAt: Date.now(), companies: [], error: '' };
+      state.searchRequests.unshift(request); save();
+      return send(res, 202, { id: request.id });
+    }
+    if (req.method === 'GET' && p === '/api/status') {
+      const request = state.searchRequests.find(x => x.id === u.searchParams.get('id'));
+      if (!request) return send(res, 404, { error: 'Không thấy lượt tìm kiếm' });
+      return send(res, 200, { active: ['queued', 'running'].includes(request.status), status: request.status === 'queued' ? 'Đang chờ worker Mac…' : request.status === 'running' ? 'Đang tìm trên LinkedIn…' : request.status === 'error' ? request.error : `Tìm thấy ${request.companies.length} công ty`, companies: request.companies });
+    }
 
     // ---- worker (Mac) ----
     if (p.startsWith('/worker/')) {
@@ -145,6 +170,20 @@ http.createServer(async (req, res) => {
       const b = req.method === 'POST' ? await readBody(req) : {};
       state.worker = { ...w, heartbeat: Date.now(), info: b.info || w.info };
       if (p === '/worker/heartbeat') { save(); return send(res, 200, { ok: true, paused: state.paused }); }
+      if (p === '/worker/search-claim') {
+        const request = state.searchRequests.find(x => x.status === 'queued');
+        if (!request) return send(res, 200, { item: null });
+        request.status = 'running'; request.claimedAt = Date.now(); request.claimToken = crypto.randomBytes(16).toString('hex'); save();
+        return send(res, 200, { item: { id: request.id, keyword: request.keyword, claimToken: request.claimToken } });
+      }
+      if (p === '/worker/search-result') {
+        const request = state.searchRequests.find(x => x.id === b.id);
+        if (!request || request.status !== 'running' || !eq(b.claimToken, request.claimToken)) return send(res, 409, { error: 'Yêu cầu đã hết hạn hoặc không hợp lệ' });
+        if (b.error) { request.status = 'error'; request.error = String(b.error).slice(0, 500); }
+        else { const saved = addCompanySearch({ keyword: request.keyword, companies: b.companies }); request.status = 'done'; request.companies = saved.companies; request.searchId = saved.id; }
+        request.claimToken = null; request.finishedAt = Date.now(); save();
+        return send(res, 200, { ok: true });
+      }
       if (p === '/worker/claim') {
         if (state.paused) { save(); return send(res, 200, { item: null, paused: true }); }
         const job = state.jobs.slice().reverse().find(j => j.items.some(i => i.status === 'queued'));
