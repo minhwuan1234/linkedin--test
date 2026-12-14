@@ -2,12 +2,14 @@
 
 Repo gồm hai tiến trình riêng:
 
-- `server.js` là F.Scout Hub, chạy trên Railway. Giữ nguyên `/scan`, `/jobs`, `/worker/*` cho hàng đợi quét **profile**.
+- `server.js` là F.Scout Hub và UI ở `/`, chạy trên Railway. Giữ `/scan`, `/jobs`, `/worker/*` cho hàng đợi quét **profile**.
 - `local-search/` là UI và Playwright Chromium, chạy trên Mac có phiên LinkedIn đã lưu. Railway không chạy trình duyệt này.
 
 ## Hub trên Railway
 
 Deploy từ thư mục gốc với `npm start`. Đặt `API_KEY`, `WORKER_KEY`, và cấu hình volume bền vững cho `DATA_DIR` nếu cần giữ kết quả sau khi Railway khởi động lại. Hub lưu kết quả company trong cùng `state.json` với jobs.
+
+Mở URL Railway ở `/` để dùng UI một ô keyword. Khi submit, Hub tạo yêu cầu tìm kiếm. Worker trên Mac lấy yêu cầu bằng `WORKER_KEY`, dùng Chromium với phiên LinkedIn local rồi gửi kết quả về Hub. UI tự cập nhật khi xong.
 
 API mới (cần header `x-api-key`):
 
@@ -34,6 +36,14 @@ npm run ui
 ```
 
 Để dùng phiên đã lưu trong prototype cũ, đặt `FSCOUT_BROWSER_PROFILE` thành đường dẫn tuyệt đối tới thư mục `step1-linkedin-search/.browser-profile` khi chạy `npm run ui`. Hãy đóng Chromium của prototype cũ trước khi dùng cùng profile.
+
+Để phục vụ UI Railway, chạy worker trên Mac với `FSCOUT_WORKER_KEY` bằng đúng `WORKER_KEY` của Railway:
+
+```bash
+FSCOUT_HUB_URL="https://your-hub.example" FSCOUT_WORKER_KEY="your-worker-key" npm run worker
+```
+
+Đặt thêm `FSCOUT_BROWSER_PROFILE` nếu dùng phiên prototype cũ. Mac cần bật và giữ worker chạy để tìm kiếm từ UI Railway hoàn tất.
 
 Mở `http://127.0.0.1:4173`, nhập keyword rồi nhấn Enter. Kết quả hiển thị ngay trong UI. Nếu muốn tự động lưu kết quả lên Hub, đặt `FSCOUT_HUB_URL` và `FSCOUT_API_KEY` trước khi chạy UI, ví dụ:
 

@@ -1,0 +1,34 @@
+import { searchCompanies } from './search.mjs';
+
+const hub = process.env.FSCOUT_HUB_URL?.replace(/\/+$/, '');
+const key = process.env.FSCOUT_WORKER_KEY;
+if (!hub || !key) throw new Error('Cần FSCOUT_HUB_URL và FSCOUT_WORKER_KEY');
+
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function post(path, body = {}) {
+  const response = await fetch(hub + path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-worker-key': key },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(30000)
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(`${path}: HTTP ${response.status}: ${data.error || 'Lỗi Hub'}`);
+  return data;
+}
+
+while (true) {
+  try {
+    const { item } = await post('/worker/search-claim');
+    if (!item) { await pause(3000); continue; }
+    console.log('Tìm:', item.keyword);
+    let result;
+    try { result = { companies: await searchCompanies(item.keyword) }; }
+    catch (error) { result = { error: error.message }; }
+    await post('/worker/search-result', { id: item.id, claimToken: item.claimToken, ...result });
+    console.log(result.error || `Đã gửi ${result.companies.length} company`);
+  } catch (error) {
+    console.error(error.message);
+    await pause(5000);
+  }
+}

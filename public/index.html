@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>F.Scout</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f7f7f7;color:#171717;font-family:system-ui,-apple-system,sans-serif}main{width:min(620px,calc(100vw - 40px))}form{width:100%}input{width:100%;height:64px;padding:0 22px;border:1px solid #dedede;border-radius:16px;background:#fff;box-shadow:0 8px 30px #0000000a;outline:0;font:17px system-ui,-apple-system,sans-serif}input:focus{border-color:#777}#status:empty,#results:empty{display:none}#status{margin:14px 4px 6px;color:#666;font-size:14px}#results{max-height:45vh;overflow:auto;border-radius:12px;background:#fff}.item{padding:11px 14px;border-bottom:1px solid #eee}.item:last-child{border:0}.item a{color:#222;text-decoration:none}.item small{display:block;margin-top:3px;color:#888;overflow-wrap:anywhere}
+</style>
+</head>
+<body><main>
+<form id="form"><input id="keyword" aria-label="Keyword" autocomplete="off" required></form>
+<div id="status" role="status" aria-live="polite"></div><div id="results"></div>
+</main>
+<script>
+const form=document.querySelector('#form'),input=document.querySelector('#keyword'),status=document.querySelector('#status'),results=document.querySelector('#results');let timer,searchId;
+form.addEventListener('submit',async event=>{event.preventDefault();const keyword=input.value.trim();if(!keyword)return;input.disabled=true;status.textContent='Đang tìm…';results.replaceChildren();try{const response=await fetch('/api/search',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({keyword})});const data=await response.json();if(!response.ok)throw Error(data.error||'Không tìm được kết quả');searchId=data.id;clearInterval(timer);timer=setInterval(poll,1200);await poll()}catch(error){status.textContent=error.message;input.disabled=false}});
+async function poll(){try{const response=await fetch('/api/status?id='+encodeURIComponent(searchId));const data=await response.json();if(!response.ok)throw Error(data.error||'Mất kết nối');status.textContent=data.status||'';results.replaceChildren(...(data.companies||[]).map(company=>{const row=document.createElement('div');row.className='item';const link=document.createElement('a');link.href=company.url;link.target='_blank';link.rel='noopener noreferrer';link.textContent=company.name||company.url;row.append(link);return row}));if(!data.active){clearInterval(timer);input.disabled=false}}catch(error){status.textContent=error.message;clearInterval(timer);input.disabled=false}}
+</script></body></html>
