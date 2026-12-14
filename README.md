@@ -10,6 +10,7 @@ Repo gồm hai tiến trình riêng:
 Deploy từ thư mục gốc với `npm start`. Đặt `API_KEY`, `WORKER_KEY`, và cấu hình volume bền vững cho `DATA_DIR` nếu cần giữ kết quả sau khi Railway khởi động lại. Hub lưu kết quả company trong cùng `state.json` với jobs.
 
 Mở URL Railway ở `/` để dùng UI một ô keyword. Khi submit, Hub tạo yêu cầu tìm kiếm. Worker trên Mac lấy yêu cầu bằng `WORKER_KEY`, dùng Chromium với phiên LinkedIn local rồi gửi kết quả về Hub. UI tự cập nhật khi xong.
+Worker chỉ đọc trang kết quả Companies đầu tiên, sau đó mở tuần tự từng trang company tìm thấy để lấy tên và URL trước khi gửi kết quả.
 
 API mới (cần header `x-api-key`):
 

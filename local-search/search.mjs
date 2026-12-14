@@ -24,31 +24,32 @@ export async function searchCompanies(keyword, onProgress = () => {}) {
     if (!new URL(page.url()).pathname.startsWith('/feed'))
       throw new Error('Phiên LinkedIn chưa đăng nhập. Chạy npm run login trên Mac.');
 
-    const found = new Map();
-    for (let number = 1; number <= 5 && found.size < 50; number++) {
-      await page.goto(searchUrl(keyword, number), { waitUntil: 'domcontentloaded' });
-      if (!page.url().includes('/search/results/companies/'))
-        throw new Error('LinkedIn không mở được trang kết quả Companies.');
-      await page.locator('main').waitFor({ state: 'visible', timeout: 20000 });
-      await page.waitForTimeout(1200);
-      await page.mouse.wheel(0, 1500);
-      await page.waitForTimeout(900);
+    await page.goto(searchUrl(keyword), { waitUntil: 'domcontentloaded' });
+    if (!page.url().includes('/search/results/companies/'))
+      throw new Error('LinkedIn không mở được trang kết quả Companies.');
+    await page.locator('main').waitFor({ state: 'visible', timeout: 20000 });
+    const candidates = new Map();
+    for (let pass = 0; pass < 5; pass++) {
       const links = await page.locator('main a[href*="/company/"]').evaluateAll(anchors =>
         anchors.map(a => ({ href: a.href, name: a.innerText.trim() })));
-      let added = 0;
       for (const link of links) {
         const url = companyUrl(link.href);
-        if (url && !found.has(url)) {
-          found.set(url, { url, name: link.name || '' });
-          added++;
-        }
-        if (found.size >= 50) break;
+        if (url && !candidates.has(url)) candidates.set(url, { url, name: link.name || '' });
       }
-      onProgress([...found.values()]);
-      if (!added) break;
-      if (number < 5 && found.size < 50) await page.waitForTimeout(1500);
+      await page.mouse.wheel(0, 1500);
+      await page.waitForTimeout(900);
     }
-    return [...found.values()];
+
+    const companies = [];
+    for (const company of candidates.values()) {
+      await page.goto(company.url, { waitUntil: 'domcontentloaded' });
+      if (!companyUrl(page.url())) throw new Error('LinkedIn yêu cầu đăng nhập lại khi mở trang company.');
+      const name = await page.locator('main h1').first().textContent({ timeout: 10000 }).catch(() => null);
+      companies.push({ url: company.url, name: name?.trim() || company.name });
+      onProgress([...companies]);
+      await page.waitForTimeout(1000);
+    }
+    return companies;
   } finally {
     await context.close().catch(() => {});
   }
