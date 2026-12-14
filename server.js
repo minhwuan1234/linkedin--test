@@ -14,8 +14,9 @@ const DB = path.join(DATA_DIR, 'state.json');
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
-let state = { jobs: [], paused: false, pauseReason: '', worker: {} };
+let state = { jobs: [], companySearches: [], paused: false, pauseReason: '', worker: {} };
 try { state = { ...state, ...JSON.parse(fs.readFileSync(DB, 'utf8')) }; } catch {}
+if (!Array.isArray(state.companySearches)) state.companySearches = [];
 let dirty = false;
 const save = () => { dirty = true; };
 setInterval(() => { if (!dirty) return; dirty = false; fs.writeFileSync(DB + '.tmp', JSON.stringify(state)); fs.renameSync(DB + '.tmp', DB); }, 1000);
@@ -31,6 +32,31 @@ function normUrl(u) {
   const s = String(typeof u === 'object' && u ? u.url || u.linkedin || '' : u || '').trim();
   const m = s.match(/(?:linkedin\.com\/)?in\/([^/?#\s]+)/i);
   return m ? `https://www.linkedin.com/in/${decodeURIComponent(m[1]).replace(/\/$/, '')}/` : null;
+}
+function normCompanyUrl(value) {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || !['www.linkedin.com', 'linkedin.com'].includes(url.hostname.toLowerCase())) return null;
+    const match = url.pathname.match(/^\/company\/([a-zA-Z0-9_-]+)\/?$/);
+    return match ? `https://www.linkedin.com/company/${match[1]}/` : null;
+  } catch { return null; }
+}
+function addCompanySearch(body) {
+  const keyword = typeof body.keyword === 'string' ? body.keyword.trim() : '';
+  if (!keyword || keyword.length > 200) throw new Error('Keyword phải dài từ 1 đến 200 ký tự');
+  if (!Array.isArray(body.companies) || body.companies.length > 1000) throw new Error('companies phải là mảng tối đa 1000 mục');
+  const companies = [], seen = new Set();
+  for (const item of body.companies) {
+    if (!item || typeof item !== 'object') throw new Error('Company không hợp lệ');
+    const url = normCompanyUrl(item.url);
+    if (!url) throw new Error('URL company không hợp lệ');
+    if (seen.has(url)) continue;
+    seen.add(url);
+    companies.push({ url, name: typeof item.name === 'string' ? item.name.trim().slice(0, 300) : '' });
+  }
+  const search = { id: 'companies_' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), keyword, createdAt: Date.now(), companies };
+  state.companySearches.unshift(search); save();
+  return search;
 }
 function addJob({ profiles = [], callbackUrl = '', label = '', callbackEach = false, email = [], source = 'webhook' }) {
   const seen = new Set(), items = [];
@@ -156,6 +182,17 @@ http.createServer(async (req, res) => {
     // ---- app ngoài ----
     const key = req.headers['x-api-key'] || u.searchParams.get('key');
     if (!eq(key, API_KEY)) return send(res, 401, { error: 'Sai hoặc thiếu x-api-key' });
+    if (req.method === 'POST' && p === '/company-searches') {
+      const search = addCompanySearch(await readBody(req));
+      return send(res, 201, search);
+    }
+    if (req.method === 'GET' && p === '/company-searches')
+      return send(res, 200, state.companySearches.map(({ id, keyword, createdAt, companies }) => ({ id, keyword, createdAt, count: companies.length })));
+    const companyMatch = p.match(/^\/company-searches\/(companies_[a-z0-9]+)$/);
+    if (req.method === 'GET' && companyMatch) {
+      const search = state.companySearches.find(x => x.id === companyMatch[1]);
+      return search ? send(res, 200, search) : send(res, 404, { error: 'Không thấy lượt tìm kiếm' });
+    }
     if (req.method === 'POST' && p === '/scan') {
       const b = await readBody(req);
       const profiles = Array.isArray(b) ? b : b.profiles || b.urls || [];
