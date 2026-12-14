@@ -45,7 +45,8 @@ export async function searchCompanies(keyword, onProgress = () => {}) {
       await page.goto(company.url, { waitUntil: 'domcontentloaded' });
       if (!companyUrl(page.url())) throw new Error('LinkedIn yêu cầu đăng nhập lại khi mở trang company.');
       const name = await page.locator('main h1').first().textContent({ timeout: 10000 }).catch(() => null);
-      companies.push({ url: company.url, name: name?.trim() || company.name });
+      const cleanName = (name || company.name).split(/\r?\n/).map(line => line.trim()).find(Boolean) || company.url;
+      companies.push({ url: company.url, name: cleanName });
       onProgress([...companies]);
       await page.waitForTimeout(1000);
     }

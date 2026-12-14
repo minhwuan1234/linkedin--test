@@ -25,9 +25,13 @@ while (true) {
     const { item } = await post('/worker/search-claim');
     if (!item) { await pause(3000); continue; }
     console.log('Tìm:', item.keyword);
+    const heartbeat = setInterval(() => {
+      post('/worker/heartbeat', { info: 'company-search' }).catch(error => console.error('Heartbeat:', error.message));
+    }, 10000);
     let result;
-    try { result = { companies: await searchCompanies(item.keyword) }; }
+    try { result = { companies: await searchCompanies(item.keyword, companies => console.log('Đã mở', companies.length, 'company')) }; }
     catch (error) { result = { error: error.message }; }
+    finally { clearInterval(heartbeat); }
     await post('/worker/search-result', { id: item.id, claimToken: item.claimToken, ...result });
     console.log(result.error || `Đã gửi ${result.companies.length} company`);
   } catch (error) {
