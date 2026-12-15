@@ -60,7 +60,14 @@ function addCompanySearch(body) {
     if (!url) throw new Error('URL company không hợp lệ');
     if (seen.has(url)) continue;
     seen.add(url);
-    companies.push({ url, name: typeof item.name === 'string' ? item.name.trim().slice(0, 300) : '' });
+    const suggestedCompanies = [], suggestedSeen = new Set();
+    for (const suggestion of Array.isArray(item.suggestedCompanies) ? item.suggestedCompanies.slice(0, 100) : []) {
+      const suggestedUrl = normCompanyUrl(suggestion?.url);
+      if (!suggestedUrl || suggestedUrl === url || suggestedSeen.has(suggestedUrl)) continue;
+      suggestedSeen.add(suggestedUrl);
+      suggestedCompanies.push({ url: suggestedUrl, name: typeof suggestion.name === 'string' ? suggestion.name.trim().slice(0, 300) : '' });
+    }
+    companies.push({ url, name: typeof item.name === 'string' ? item.name.trim().slice(0, 300) : '', suggestedCompanies });
   }
   const search = { id: 'companies_' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), keyword, createdAt: Date.now(), companies };
   state.companySearches.unshift(search); save();
