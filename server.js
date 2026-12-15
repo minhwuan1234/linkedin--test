@@ -5,6 +5,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { findPrimaryContact } = require('./apollo');
 
 const PORT = Number(process.env.PORT || 8080);
 const API_KEY = process.env.API_KEY || '';        // cho app ngoài gửi job / đọc kết quả
@@ -18,6 +19,15 @@ let state = { jobs: [], companySearches: [], searchRequests: [], paused: false, 
 try { state = { ...state, ...JSON.parse(fs.readFileSync(DB, 'utf8')) }; } catch {}
 if (!Array.isArray(state.companySearches)) state.companySearches = [];
 if (!Array.isArray(state.searchRequests)) state.searchRequests = [];
+for (const search of state.searchRequests) for (const company of search.companies || []) {
+  if (company.contact?.status === 'pending') company.contact = { status: 'error', error: 'Lượt tra Apollo bị ngắt; hãy thử lại.' };
+}
+for (const search of state.searchRequests) {
+  if (search.contactBatch?.status === 'running') search.contactBatch.status = 'error';
+}
+for (const search of state.companySearches) for (const company of search.companies || []) {
+  if (company.contact?.status === 'pending') company.contact = { status: 'error', error: 'Lượt tra Apollo bị ngắt; hãy thử lại.' };
+}
 let dirty = false;
 const save = () => { dirty = true; };
 setInterval(() => { if (!dirty) return; dirty = false; fs.writeFileSync(DB + '.tmp', JSON.stringify(state)); fs.renameSync(DB + '.tmp', DB); }, 1000);
@@ -72,6 +82,43 @@ function addCompanySearch(body) {
   const search = { id: 'companies_' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), keyword, createdAt: Date.now(), companies };
   state.companySearches.unshift(search); save();
   return search;
+}
+function contactTargets(request, url) {
+  const saved = state.companySearches.find(x => x.id === request.searchId);
+  return [...request.companies, ...(saved?.companies || [])]
+    .flatMap(company => [company, ...(company.suggestedCompanies || [])])
+    .filter(company => company.url === url);
+}
+function setCompanyContact(request, url, contact) {
+  for (const target of contactTargets(request, url)) target.contact = contact;
+  save();
+}
+function companyUrls(request) {
+  return [...new Set(request.companies.flatMap(company =>
+    [company.url, ...(company.suggestedCompanies || []).map(suggestion => suggestion.url)]))];
+}
+async function runContactBatch(request, urls, apolloKey) {
+  for (const url of urls) {
+    const target = contactTargets(request, url)[0];
+    if (!target || ['found', 'none'].includes(target.contact?.status)) {
+      request.contactBatch.completed++; save(); continue;
+    }
+    setCompanyContact(request, url, { status: 'pending' });
+    try {
+      const contact = await findPrimaryContact(target, apolloKey);
+      setCompanyContact(request, url, contact ? { status: 'found', ...contact } : { status: 'none' });
+    } catch (error) {
+      setCompanyContact(request, url, { status: 'error', error: error.message.slice(0, 200) });
+      if (/HTTP (401|403)/.test(error.message)) {
+        request.contactBatch = { ...request.contactBatch, status: 'error', error: 'Apollo từ chối API key hoặc quyền truy cập endpoint' };
+        save();
+        return;
+      }
+    }
+    request.contactBatch.completed++; save();
+    await new Promise(resolve => setTimeout(resolve, 500));
+  }
+  request.contactBatch.status = 'done'; save();
 }
 function addJob({ profiles = [], callbackUrl = '', label = '', callbackEach = false, email = [], source = 'webhook' }) {
   const seen = new Set(), items = [];
@@ -137,7 +184,7 @@ function finishIfDone(job) {
 }
 
 const send = (res, code, obj) => {
-  res.writeHead(code, { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type,x-api-key,x-worker-key', 'access-control-allow-methods': 'GET,POST,DELETE,OPTIONS' });
+  res.writeHead(code, { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type,x-api-key,x-worker-key,x-apollo-key', 'access-control-allow-methods': 'GET,POST,DELETE,OPTIONS' });
   res.end(code === 204 ? '' : JSON.stringify(obj));
 };
 const readBody = req => new Promise((ok, bad) => {
@@ -173,9 +220,23 @@ http.createServer(async (req, res) => {
         ? workerOnline ? 'Đang chờ worker Mac nhận job…' : 'Worker Mac chưa kết nối. Hãy chạy npm run worker trên Mac.'
         : request.status === 'running' ? 'Đang tìm trên LinkedIn…'
         : request.status === 'error' ? request.error : `Tìm thấy ${request.companies.length} công ty`;
-      return send(res, 200, { active: ['queued', 'running'].includes(request.status), workerOnline, status, companies: request.companies });
+      return send(res, 200, { active: ['queued', 'running'].includes(request.status), workerOnline, apolloAvailable: true, contactBatch: request.contactBatch || null, status, companies: request.companies });
     }
-
+    if (req.method === 'POST' && p === '/api/contacts') {
+      const apolloKey = req.headers['x-apollo-key'];
+      if (typeof apolloKey !== 'string' || !apolloKey.trim()) return send(res, 401, { error: 'Thiếu Apollo API key' });
+      const body = await readBody(req);
+      const request = state.searchRequests.find(x => x.id === body.requestId && x.status === 'done');
+      if (!request) return send(res, 404, { error: 'Không thấy lượt tìm công ty đã hoàn tất' });
+      if (request.contactBatch?.status === 'running') return send(res, 202, request.contactBatch);
+      const urls = companyUrls(request);
+      if (urls.length > 100) return send(res, 422, { error: 'Một lượt Apollo tối đa 100 công ty' });
+      request.contactBatch = { status: 'running', total: urls.length, completed: 0 }; save();
+      void runContactBatch(request, urls, apolloKey).catch(error => {
+        request.contactBatch = { ...request.contactBatch, status: 'error', error: error.message.slice(0, 200) }; save();
+      });
+      return send(res, 202, request.contactBatch);
+    }
     // ---- worker (Mac) ----
     if (p.startsWith('/worker/')) {
       if (!eq(req.headers['x-worker-key'], WORKER_KEY)) return send(res, 401, { error: 'Sai x-worker-key' });
