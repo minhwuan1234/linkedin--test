@@ -33,6 +33,9 @@ a:focus-visible,input:focus-visible{outline:2px solid #5286d8;outline-offset:3px
 .contact-detail a{font-weight:600}
 .contact-detail small{display:block;color:#82858a;font-size:12px;overflow-wrap:anywhere}
 .suggestion-list .contact-detail{margin-left:0}
+.scan-detail{margin-top:7px;color:#60646a}
+.scan-detail strong{color:#30343a}
+.scan-detail p{margin:5px 0}
 form{position:sticky;bottom:0;margin-top:auto;padding:18px 0 22px;background:linear-gradient(transparent,#fff 18px)}
 input{width:100%;min-height:60px;padding:16px 20px;border:1px solid #dddfe2;border-radius:24px;background:#f7f7f8;box-shadow:0 2px 12px #0000000a;color:#202123;font-size:16px;font-family:inherit;outline:none}
 input:focus{border-color:#adb0b5;background:#fff}
@@ -79,6 +82,28 @@ function renderContact(container,company){
     const url=document.createElement('small');
     url.textContent=contact.url;
     detail.append(url);
+    if(contact.scan){
+      const scan=document.createElement('div');
+      scan.className='scan-detail';
+      if(contact.scan.status==='done'){
+        const result=contact.scan.result||{};
+        const heading=document.createElement('strong');
+        heading.textContent='Đã quét trên Mac';
+        scan.append(heading);
+        for(const value of [result.headline,result.connections,result.about]){
+          if(!value)continue;
+          const line=document.createElement('p');
+          line.textContent=value;
+          scan.append(line);
+        }
+        if(result.experience?.length){
+          const experience=document.createElement('p');
+          experience.textContent='Kinh nghiệm: '+result.experience.map(item=>[item.title,item.company,item.dates].filter(Boolean).join(' · ')).join('; ');
+          scan.append(experience);
+        }
+      }else scan.textContent=contact.scan.status==='error'?'Lỗi quét: '+(contact.scan.error||'Không rõ lỗi'):contact.scan.status==='running'?'Đang quét trên Mac…':'Chờ quét trên Mac…';
+      detail.append(scan);
+    }
     container.append(detail);
   }else if(contact){
     const detail=document.createElement('div');
