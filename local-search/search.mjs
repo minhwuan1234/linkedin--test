@@ -46,7 +46,20 @@ export async function searchCompanies(keyword, onProgress = () => {}) {
       if (!companyUrl(page.url())) throw new Error('LinkedIn yêu cầu đăng nhập lại khi mở trang company.');
       const name = await page.locator('main h1').first().textContent({ timeout: 10000 }).catch(() => null);
       const cleanName = (name || company.name).split(/\r?\n/).map(line => line.trim()).find(Boolean) || company.url;
-      companies.push({ url: company.url, name: cleanName });
+      const suggestedCompanies = [];
+      const suggestions = page.getByText('People also viewed', { exact: true }).first();
+      if (await suggestions.waitFor({ state: 'visible', timeout: 8000 }).then(() => true).catch(() => false)) {
+        const links = await suggestions.locator('xpath=../..').locator('a[href*="/company/"]').evaluateAll(anchors =>
+          anchors.map(a => ({ href: a.href, name: a.innerText.trim().split(/\r?\n/).map(line => line.trim()).find(Boolean) || '' })));
+        const seen = new Set();
+        for (const link of links) {
+          const url = companyUrl(link.href);
+          if (!url || url === company.url || seen.has(url) || !link.name || link.name === 'Show all') continue;
+          seen.add(url);
+          suggestedCompanies.push({ url, name: link.name });
+        }
+      }
+      companies.push({ url: company.url, name: cleanName, suggestedCompanies });
       onProgress([...companies]);
       await page.waitForTimeout(1000);
     }
