@@ -18,11 +18,11 @@ API mới (cần header `x-api-key`):
 - `GET /company-searches` liệt kê các lượt tìm.
 - `GET /company-searches/:id` lấy keyword và danh sách company của một lượt.
 
-Company URL không được đưa vào `/scan`. Bước 2 có thể đọc các lượt tìm company từ endpoint mới; chỉ khi có URL profile `/in/...` mới gửi sang `/scan`.
+Company URL không được đưa vào `/scan`. Chỉ URL profile `/in/...` của CEO được đưa vào hàng đợi quét.
 
 ## Tìm CEO qua Apollo
 
-Đặt `APOLLO_API_KEY` trong **Variables** của service Railway `linkedin--test` ở môi trường `production`. Không ghi key vào Git hoặc UI. Sau một lần submit keyword, worker Mac tìm Companies và `People also viewed`; Hub tự tra Apollo cho **tất cả công ty không trùng URL** rồi hiển thị tối đa **một CEO** với LinkedIn profile URL dạng `/in/...` cho mỗi công ty. UI cập nhật tiến độ trong cùng một lượt tìm kiếm. Không tự gửi profile này vào `/scan`.
+Đặt `APOLLO_API_KEY` trong **Variables** của service Railway `linkedin--test` ở môi trường `production`. Không ghi key vào Git hoặc UI. Sau một lần submit keyword, worker Mac tìm Companies và `People also viewed`; Hub tự tra Apollo cho **tất cả công ty không trùng URL** rồi hiển thị tối đa **một CEO** với LinkedIn profile URL dạng `/in/...` cho mỗi công ty. Hub tự tạo một job quét cho các CEO tìm được, bỏ URL trùng. Worker Mac dùng phiên LinkedIn local để mở từng profile, lấy tên, headline, connections, about và experience rồi gửi về Hub. UI hiển thị tiến độ và kết quả quét trong cùng lượt tìm kiếm.
 
 Tạo key trong Apollo tại **Settings → Integrations → API Keys → Create new key**. Chọn key loại **Private** và cấp quyền cho `organizations/enrich`, `mixed_people/api_search`, và `people/show`. Xem hướng dẫn: https://knowledge.apollo.io/hc/en-us/articles/4416173158541-Automate-Your-GTM-with-Apollo-API
 
@@ -52,7 +52,7 @@ npm run ui
 FSCOUT_HUB_URL="https://your-hub.example" FSCOUT_WORKER_KEY="your-worker-key" npm run worker
 ```
 
-Đặt thêm `FSCOUT_BROWSER_PROFILE` nếu dùng phiên prototype cũ. Mac cần bật và giữ worker chạy để tìm kiếm từ UI Railway hoàn tất.
+Đặt thêm `FSCOUT_BROWSER_PROFILE` nếu dùng phiên prototype cũ. Mac cần bật và giữ worker chạy để tìm kiếm và quét profile từ UI Railway hoàn tất. Không chạy hai worker cùng dùng một `.browser-profile` vì Chromium chỉ cho một tiến trình mở profile đó tại một thời điểm. Có thể xem job và CSV qua `/jobs/:id` và `/jobs/:id/csv` với `x-api-key`.
 
 Mở `http://127.0.0.1:4173`, nhập keyword rồi nhấn Enter. Kết quả hiển thị ngay trong UI. Nếu muốn tự động lưu kết quả lên Hub, đặt `FSCOUT_HUB_URL` và `FSCOUT_API_KEY` trước khi chạy UI, ví dụ:
 
