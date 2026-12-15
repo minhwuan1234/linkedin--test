@@ -10,6 +10,7 @@ const { findPrimaryContact } = require('./apollo');
 const PORT = Number(process.env.PORT || 8080);
 const API_KEY = process.env.API_KEY || '';        // cho app ngoài gửi job / đọc kết quả
 const WORKER_KEY = process.env.WORKER_KEY || '';  // cho worker trên Mac
+const APOLLO_API_KEY = process.env.APOLLO_API_KEY || '';
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const DB = path.join(DATA_DIR, 'state.json');
 fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -184,7 +185,7 @@ function finishIfDone(job) {
 }
 
 const send = (res, code, obj) => {
-  res.writeHead(code, { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type,x-api-key,x-worker-key,x-apollo-key', 'access-control-allow-methods': 'GET,POST,DELETE,OPTIONS' });
+  res.writeHead(code, { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type,x-api-key,x-worker-key', 'access-control-allow-methods': 'GET,POST,DELETE,OPTIONS' });
   res.end(code === 204 ? '' : JSON.stringify(obj));
 };
 const readBody = req => new Promise((ok, bad) => {
@@ -219,23 +220,11 @@ http.createServer(async (req, res) => {
       const status = request.status === 'queued'
         ? workerOnline ? 'Đang chờ worker Mac nhận job…' : 'Worker Mac chưa kết nối. Hãy chạy npm run worker trên Mac.'
         : request.status === 'running' ? 'Đang tìm trên LinkedIn…'
-        : request.status === 'error' ? request.error : `Tìm thấy ${request.companies.length} công ty`;
-      return send(res, 200, { active: ['queued', 'running'].includes(request.status), workerOnline, apolloAvailable: true, contactBatch: request.contactBatch || null, status, companies: request.companies });
-    }
-    if (req.method === 'POST' && p === '/api/contacts') {
-      const apolloKey = req.headers['x-apollo-key'];
-      if (typeof apolloKey !== 'string' || !apolloKey.trim()) return send(res, 401, { error: 'Thiếu Apollo API key' });
-      const body = await readBody(req);
-      const request = state.searchRequests.find(x => x.id === body.requestId && x.status === 'done');
-      if (!request) return send(res, 404, { error: 'Không thấy lượt tìm công ty đã hoàn tất' });
-      if (request.contactBatch?.status === 'running') return send(res, 202, request.contactBatch);
-      const urls = companyUrls(request);
-      if (urls.length > 100) return send(res, 422, { error: 'Một lượt Apollo tối đa 100 công ty' });
-      request.contactBatch = { status: 'running', total: urls.length, completed: 0 }; save();
-      void runContactBatch(request, urls, apolloKey).catch(error => {
-        request.contactBatch = { ...request.contactBatch, status: 'error', error: error.message.slice(0, 200) }; save();
-      });
-      return send(res, 202, request.contactBatch);
+        : request.status === 'error' ? request.error
+        : request.contactBatch?.status === 'running' ? `Đang tìm CEO qua Apollo… ${request.contactBatch.completed}/${request.contactBatch.total}`
+        : request.contactBatch?.status === 'error' ? `Tìm thấy ${request.companies.length} công ty · ${request.contactBatch.error}`
+        : `Tìm thấy ${request.companies.length} công ty · đã tra CEO`;
+      return send(res, 200, { active: ['queued', 'running'].includes(request.status) || request.contactBatch?.status === 'running', workerOnline, contactBatch: request.contactBatch || null, status, companies: request.companies });
     }
     // ---- worker (Mac) ----
     if (p.startsWith('/worker/')) {
@@ -254,7 +243,19 @@ http.createServer(async (req, res) => {
         const request = state.searchRequests.find(x => x.id === b.id);
         if (!request || request.status !== 'running' || !eq(b.claimToken, request.claimToken)) return send(res, 409, { error: 'Yêu cầu đã hết hạn hoặc không hợp lệ' });
         if (b.error) { request.status = 'error'; request.error = String(b.error).slice(0, 500); }
-        else { const saved = addCompanySearch({ keyword: request.keyword, companies: b.companies }); request.status = 'done'; request.companies = saved.companies; request.searchId = saved.id; }
+        else {
+          const saved = addCompanySearch({ keyword: request.keyword, companies: b.companies });
+          request.status = 'done'; request.companies = saved.companies; request.searchId = saved.id;
+          const urls = companyUrls(request);
+          if (!APOLLO_API_KEY) request.contactBatch = { status: 'error', total: urls.length, completed: 0, error: 'Chưa đặt APOLLO_API_KEY trên Railway' };
+          else if (urls.length > 100) request.contactBatch = { status: 'error', total: urls.length, completed: 0, error: 'Quá 100 công ty trong một lượt Apollo' };
+          else {
+            request.contactBatch = { status: 'running', total: urls.length, completed: 0 };
+            void runContactBatch(request, urls, APOLLO_API_KEY).catch(error => {
+              request.contactBatch = { ...request.contactBatch, status: 'error', error: error.message.slice(0, 200) }; save();
+            });
+          }
+        }
         request.claimToken = null; request.finishedAt = Date.now(); save();
         return send(res, 200, { ok: true });
       }

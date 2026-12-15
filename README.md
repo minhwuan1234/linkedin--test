@@ -7,7 +7,7 @@ Repo gồm hai tiến trình riêng:
 
 ## Hub trên Railway
 
-Deploy từ thư mục gốc với `npm start`. Đặt `API_KEY`, `WORKER_KEY`, và cấu hình volume bền vững cho `DATA_DIR` nếu cần giữ kết quả sau khi Railway khởi động lại. Hub lưu kết quả company trong cùng `state.json` với jobs.
+Deploy từ thư mục gốc với `npm start`. Đặt `API_KEY`, `WORKER_KEY`, `APOLLO_API_KEY`, và cấu hình volume bền vững cho `DATA_DIR` nếu cần giữ kết quả sau khi Railway khởi động lại. Hub lưu kết quả company trong cùng `state.json` với jobs.
 
 Mở URL Railway ở `/` để dùng UI một ô keyword. Khi submit, Hub tạo yêu cầu tìm kiếm. Worker trên Mac lấy yêu cầu bằng `WORKER_KEY`, dùng Chromium với phiên LinkedIn local rồi gửi kết quả về Hub. UI tự cập nhật khi xong.
 Worker chỉ đọc trang kết quả Companies đầu tiên, sau đó mở tuần tự từng trang company tìm thấy. Trên mỗi trang, worker lấy tên, URL và các company URL trong mục **People also viewed** rồi gửi kết quả về Hub. Các công ty được gợi ý chỉ được lưu kèm công ty nguồn, không tự động mở tiếp.
@@ -22,11 +22,11 @@ Company URL không được đưa vào `/scan`. Bước 2 có thể đọc các 
 
 ## Tìm CEO qua Apollo
 
-Sau khi có kết quả Companies, UI hiển thị nút tìm CEO cho **tất cả công ty không trùng URL**, gồm công ty ở trang đầu và các công ty trong `People also viewed`. Khi nhấn nút, nhập Apollo API key vào hộp thoại trên trình duyệt. Key chỉ được gửi qua HTTPS tới Hub cho lượt tra đó; Hub không lưu key vào `state.json`. Mỗi công ty được ghép bằng LinkedIn company URL, tìm đúng chức danh CEO/Chief Executive Officer, rồi lấy tối đa **một** LinkedIn profile URL dạng `/in/...`. Không tự gửi profile này vào `/scan`.
+Đặt `APOLLO_API_KEY` trong **Variables** của service Railway `linkedin--test` ở môi trường `production`. Không ghi key vào Git hoặc UI. Sau một lần submit keyword, worker Mac tìm Companies và `People also viewed`; Hub tự tra Apollo cho **tất cả công ty không trùng URL** rồi hiển thị tối đa **một CEO** với LinkedIn profile URL dạng `/in/...` cho mỗi công ty. UI cập nhật tiến độ trong cùng một lượt tìm kiếm. Không tự gửi profile này vào `/scan`.
 
 Tạo key trong Apollo tại **Settings → Integrations → API Keys → Create new key**. Chọn key loại **Private** và cấp quyền cho `organizations/enrich`, `mixed_people/api_search`, và `people/show`. Xem hướng dẫn: https://knowledge.apollo.io/hc/en-us/articles/4416173158541-Automate-Your-GTM-with-Apollo-API
 
-Apollo tính 1 credit cho company enrichment và 1 credit cho get complete person info; people search không tốn credit. Nút trong UI hiển thị mức tối đa dự kiến trước khi chạy. Hub xử lý tuần tự và lưu kết quả dưới công ty nguồn. API `POST /api/contacts` nhận `{ "requestId": "search_..." }` kèm header `x-apollo-key`; `GET /api/status?id=...` trả tiến độ `contactBatch` và CEO của từng công ty.
+Apollo tính 1 credit cho company enrichment và 1 credit cho get complete person info; people search không tốn credit. Lượt tìm có thể dùng tối đa khoảng 2 credits cho mỗi công ty không trùng URL. Hub xử lý tuần tự và lưu kết quả dưới công ty nguồn. `GET /api/status?id=...` trả tiến độ `contactBatch` và CEO của từng công ty. Nếu thiếu `APOLLO_API_KEY`, Hub vẫn trả kết quả Companies kèm lỗi cấu hình Apollo.
 
 ## Tìm Companies trên Mac
 
