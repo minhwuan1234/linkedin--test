@@ -29,17 +29,26 @@ a:focus-visible,input:focus-visible{outline:2px solid #5286d8;outline-offset:3px
 .suggestion-list li{padding:5px 0 8px;line-height:1.45}
 .suggestion-list li::marker{color:#a6a8aa}
 .suggestion-name{font-size:15px}
+#apollo-action{margin:0 0 22px;padding:10px 14px;border:1px solid #d9dce0;border-radius:12px;background:#f7f7f8;color:#303236;font-size:13px;font-family:inherit;cursor:pointer}
+#apollo-action:hover{background:#efeff1}
+#apollo-action:disabled{opacity:.65;cursor:default}
+#apollo-action[hidden]{display:none}
+.contact-detail{margin:10px 0 0 36px;color:#404348;font-size:13px;line-height:1.5}
+.contact-detail a{font-weight:600}
+.contact-detail small{display:block;color:#82858a;font-size:12px;overflow-wrap:anywhere}
+.suggestion-list .contact-detail{margin-left:0}
 form{position:sticky;bottom:0;margin-top:auto;padding:18px 0 22px;background:linear-gradient(transparent,#fff 18px)}
 input{width:100%;min-height:60px;padding:16px 20px;border:1px solid #dddfe2;border-radius:24px;background:#f7f7f8;box-shadow:0 2px 12px #0000000a;color:#202123;font-size:16px;font-family:inherit;outline:none}
 input:focus{border-color:#adb0b5;background:#fff}
 input:disabled{opacity:.75}
-@media(max-width:600px){main{width:calc(100% - 32px)}#conversation{padding-top:28px}.company{padding:22px 0}.company-title{font-size:18px}.source-url,.suggestion-heading,.suggestion-list{margin-left:32px}form{padding-bottom:14px}}
+@media(max-width:600px){main{width:calc(100% - 32px)}#conversation{padding-top:28px}.company{padding:22px 0}.company-title{font-size:18px}.source-url,.suggestion-heading,.suggestion-list,.company>.contact-detail{margin-left:32px}form{padding-bottom:14px}}
 </style>
 </head>
 <body>
 <main>
   <div id="conversation">
     <p id="status" role="status" aria-live="polite"></p>
+    <button id="apollo-action" type="button" hidden></button>
     <div id="results"></div>
   </div>
   <form id="form"><input id="keyword" aria-label="Keyword" autocomplete="off" required></form>
@@ -48,8 +57,9 @@ input:disabled{opacity:.75}
 const form=document.querySelector('#form');
 const input=document.querySelector('#keyword');
 const status=document.querySelector('#status');
+const apolloAction=document.querySelector('#apollo-action');
 const results=document.querySelector('#results');
-let timer,searchId,lastRendered='';
+let timer,searchId,lastRendered='',apolloKey='';
 
 function link(url,label,className){
   const element=document.createElement('a');
@@ -59,6 +69,29 @@ function link(url,label,className){
   element.className=className;
   element.textContent=label||url;
   return element;
+}
+
+function renderContact(container,company){
+  const contact=company.contact;
+  if(contact?.status==='found'){
+    const detail=document.createElement('div');
+    detail.className='contact-detail';
+    detail.append(link(contact.url,contact.name||contact.url,'contact-name'));
+    if(contact.title){
+      const title=document.createElement('span');
+      title.textContent=' · '+contact.title;
+      detail.append(title);
+    }
+    const url=document.createElement('small');
+    url.textContent=contact.url;
+    detail.append(url);
+    container.append(detail);
+  }else if(contact){
+    const detail=document.createElement('div');
+    detail.className='contact-detail';
+    detail.textContent=contact.status==='pending'?'Đang tìm CEO…':contact.status==='none'?'Không tìm thấy CEO':contact.error||'Không tìm thấy CEO';
+    container.append(detail);
+  }
 }
 
 function render(companies){
@@ -79,6 +112,7 @@ function render(companies){
     sourceUrl.className='source-url';
     sourceUrl.textContent=company.url;
     section.append(title,sourceUrl);
+    renderContact(section,company);
     if(company.suggestedCompanies?.length){
       const heading=document.createElement('h3');
       heading.className='suggestion-heading';
@@ -91,6 +125,7 @@ function render(companies){
         url.className='suggestion-url';
         url.textContent=suggestion.url;
         item.append(link(suggestion.url,suggestion.name,'suggestion-name'),url);
+        renderContact(item,suggestion);
         list.append(item);
       }
       section.append(heading,list);
@@ -100,6 +135,26 @@ function render(companies){
   results.replaceChildren(content);
 }
 
+async function lookupContacts(){
+  if(!searchId)return;
+  if(!apolloKey){
+    apolloKey=window.prompt('Apollo API key')?.trim()||'';
+    if(!apolloKey)return;
+  }
+  try{
+    const response=await fetch('/api/contacts',{method:'POST',headers:{'content-type':'application/json','x-apollo-key':apolloKey},body:JSON.stringify({requestId:searchId})});
+    const data=await response.json();
+    if(!response.ok)throw Error(data.error||'Không tra được Apollo');
+    clearInterval(timer);
+    timer=setInterval(poll,1200);
+    await poll();
+  }catch(error){
+    if(/key|401/i.test(error.message))apolloKey='';
+    status.textContent=error.message;
+  }
+}
+apolloAction.addEventListener('click',lookupContacts);
+
 form.addEventListener('submit',async event=>{
   event.preventDefault();
   const keyword=input.value.trim();
@@ -108,6 +163,7 @@ form.addEventListener('submit',async event=>{
   input.disabled=true;
   status.textContent='Đang tìm…';
   searchId=null;
+  apolloAction.hidden=true;
   lastRendered='';
   results.replaceChildren();
   clearInterval(timer);
@@ -127,9 +183,21 @@ async function poll(){
     const response=await fetch(endpoint);
     const data=await response.json();
     if(!response.ok)throw Error(data.error||'Mất kết nối');
-    status.textContent=data.status||'';
-    render(data.companies||[]);
-    if(!data.active){clearInterval(timer);input.disabled=false}
+    status.textContent=(data.status||'')+(data.contactBatch?.status==='error'?' · '+data.contactBatch.error:'');
+    const companies=data.companies||[];
+    render(companies);
+    const groups=new Map();
+    for(const company of companies.flatMap(company=>[company,...(company.suggestedCompanies||[])])){
+      if(!groups.has(company.url))groups.set(company.url,[]);
+      groups.get(company.url).push(company);
+    }
+    const remaining=[...groups.values()].filter(group=>!group.some(company=>['found','none'].includes(company.contact?.status))).length;
+    apolloAction.hidden=!searchId||!data.apolloAvailable||data.active||!remaining;
+    apolloAction.disabled=data.contactBatch?.status==='running';
+    apolloAction.textContent=data.contactBatch?.status==='running'
+      ?'Đang tìm CEO… '+data.contactBatch.completed+'/'+data.contactBatch.total
+      :'Tìm CEO cho '+remaining+' công ty · tối đa khoảng '+(remaining*2)+' Apollo credits';
+    if(!data.active&&data.contactBatch?.status!=='running'){clearInterval(timer);input.disabled=false}
   }catch(error){status.textContent=error.message;clearInterval(timer);input.disabled=false}
 }
 </script>
