@@ -1,4 +1,5 @@
 import { searchCompanies } from './search.mjs';
+import { scanProfile } from './profile-scan.mjs';
 
 const hub = process.env.FSCOUT_HUB_URL?.replace(/\/+$/, '');
 const key = process.env.FSCOUT_WORKER_KEY;
@@ -23,7 +24,21 @@ console.log(`Đã kết nối F.Scout Hub: ${hub}`);
 while (true) {
   try {
     const { item } = await post('/worker/search-claim');
-    if (!item) { await pause(3000); continue; }
+    if (!item) {
+      const { item: profile } = await post('/worker/claim');
+      if (!profile) { await pause(3000); continue; }
+      console.log('Quét profile:', profile.url);
+      const heartbeat = setInterval(() => {
+        post('/worker/heartbeat', { info: 'profile-scan' }).catch(error => console.error('Heartbeat:', error.message));
+      }, 10000);
+      let result;
+      try { result = { status: 'done', result: await scanProfile(profile.url) }; }
+      catch (error) { result = { status: 'error', error: error.message }; }
+      finally { clearInterval(heartbeat); }
+      await post('/worker/result', { jobId: profile.jobId, idx: profile.idx, ...result });
+      console.log(result.error || `Đã quét ${profile.url}`);
+      continue;
+    }
     console.log('Tìm:', item.keyword);
     const heartbeat = setInterval(() => {
       post('/worker/heartbeat', { info: 'company-search' }).catch(error => console.error('Heartbeat:', error.message));

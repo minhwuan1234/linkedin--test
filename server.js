@@ -113,13 +113,19 @@ async function runContactBatch(request, urls, apolloKey) {
       if (/HTTP (401|403)/.test(error.message)) {
         request.contactBatch = { ...request.contactBatch, status: 'error', error: 'Apollo từ chối API key hoặc quyền truy cập endpoint' };
         save();
-        return;
+        break;
       }
     }
     request.contactBatch.completed++; save();
     await new Promise(resolve => setTimeout(resolve, 500));
   }
-  request.contactBatch.status = 'done'; save();
+  if (request.contactBatch.status === 'running') request.contactBatch.status = 'done';
+  const profiles = [...new Set(urls.map(url => contactTargets(request, url)[0]?.contact?.url).filter(Boolean))];
+  if (profiles.length) {
+    const job = addJob({ profiles, label: `CEO · ${request.keyword}`, source: 'apollo' });
+    request.scanJobId = job.id;
+  }
+  save();
 }
 function addJob({ profiles = [], callbackUrl = '', label = '', callbackEach = false, email = [], source = 'webhook' }) {
   const seen = new Set(), items = [];
@@ -134,6 +140,18 @@ function addJob({ profiles = [], callbackUrl = '', label = '', callbackEach = fa
   state.jobs.unshift(job); save();
   log(`+ ${job.id} (${source}) ${items.length} profile`);
   return job;
+}
+function scanState(request) {
+  const job = state.jobs.find(item => item.id === request.scanJobId);
+  if (!job) return null;
+  const byUrl = new Map(job.items.map(item => [item.url, item]));
+  const decorate = company => ({ ...company,
+    contact: company.contact?.url ? { ...company.contact, scan: (() => {
+      const item = byUrl.get(normUrl(company.contact.url));
+      return item ? { status: item.status, result: item.result, error: item.error } : null;
+    })() } : company.contact,
+    suggestedCompanies: (company.suggestedCompanies || []).map(decorate) });
+  return { job, companies: request.companies.map(decorate) };
 }
 const csvCell = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
 const COLS = ['url', 'status', 'name', 'headline', 'connections', 'about', 'experience', 'error', 'meta'];
@@ -217,14 +235,18 @@ http.createServer(async (req, res) => {
       const request = state.searchRequests.find(x => x.id === u.searchParams.get('id'));
       if (!request) return send(res, 404, { error: 'Không thấy lượt tìm kiếm' });
       const workerOnline = Date.now() - (state.worker?.heartbeat || 0) < 15000;
+      const scan = scanState(request);
+      const scanDone = scan?.job.items.filter(item => ['done', 'error'].includes(item.status)).length || 0;
       const status = request.status === 'queued'
         ? workerOnline ? 'Đang chờ worker Mac nhận job…' : 'Worker Mac chưa kết nối. Hãy chạy npm run worker trên Mac.'
         : request.status === 'running' ? 'Đang tìm trên LinkedIn…'
         : request.status === 'error' ? request.error
         : request.contactBatch?.status === 'running' ? `Đang tìm CEO qua Apollo… ${request.contactBatch.completed}/${request.contactBatch.total}`
         : request.contactBatch?.status === 'error' ? `Tìm thấy ${request.companies.length} công ty · ${request.contactBatch.error}`
+        : scan && scan.job.status !== 'done' ? `Đang quét profile trên Mac… ${scanDone}/${scan.job.items.length}`
+        : scan ? `Đã quét ${scanDone} profile` 
         : `Tìm thấy ${request.companies.length} công ty · đã tra CEO`;
-      return send(res, 200, { active: ['queued', 'running'].includes(request.status) || request.contactBatch?.status === 'running', workerOnline, contactBatch: request.contactBatch || null, status, companies: request.companies });
+      return send(res, 200, { active: ['queued', 'running'].includes(request.status) || request.contactBatch?.status === 'running' || !!(scan && scan.job.status !== 'done'), workerOnline, contactBatch: request.contactBatch || null, scanBatch: scan ? { jobId: scan.job.id, status: scan.job.status, total: scan.job.items.length, completed: scanDone } : null, status, companies: scan?.companies || request.companies });
     }
     // ---- worker (Mac) ----
     if (p.startsWith('/worker/')) {
