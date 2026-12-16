@@ -9,6 +9,22 @@ Repo gồm hai tiến trình riêng:
 
 Deploy từ thư mục gốc với `npm start`. Đặt `API_KEY`, `WORKER_KEY`, `APOLLO_API_KEY`, và cấu hình volume bền vững cho `DATA_DIR` nếu cần giữ kết quả sau khi Railway khởi động lại. Hub lưu kết quả company trong cùng `state.json` với jobs.
 
+## Kết nối từ tool khác
+
+OpenAPI: `GET https://linkedin-test-production-8d047489.up.railway.app/openapi.json`. Các endpoint `/v1/*` yêu cầu header `x-api-key` chứa biến `API_KEY` của Railway. Chỉ dùng key từ backend của tool tích hợp; không nhúng vào JavaScript chạy trong trình duyệt. `WORKER_KEY` chỉ dành cho worker Mac, còn `APOLLO_API_KEY` chỉ dùng nội bộ Hub.
+
+```bash
+curl -X POST 'https://linkedin-test-production-8d047489.up.railway.app/v1/searches' \
+  -H "x-api-key: $FSCOUT_API_KEY" -H 'content-type: application/json' \
+  -d '{"keyword":"animation"}'
+```
+
+API trả `202` với `id` và `statusUrl`. Gọi `GET statusUrl` với cùng header cho đến khi `active: false`; kết quả gồm danh sách company, CEO, `scanBatch` và dữ liệu quét của từng profile. `GET /v1/searches` liệt kê các lượt tìm.
+
+Tool đã có URL `/in/...` có thể gọi `POST /v1/scans` với `{ "profiles": ["https://www.linkedin.com/in/example/"], "label": "batch name" }`, rồi đọc `statusUrl` hoặc tải `csvUrl` trong phản hồi. `callbackUrl` và `callbackEach` là tùy chọn nếu tool muốn Hub POST kết quả về endpoint của mình. Các URL trùng trong cùng job được bỏ qua. Company URL `/company/...` không hợp lệ cho endpoint quét profile.
+
+Worker trên Mac phải online để tìm LinkedIn và quét profile. Railway cần volume bền vững nếu các tool khác sẽ đọc lại job sau khi deploy hoặc restart; nếu chưa cấu hình volume, dữ liệu trong `state.json` có thể mất khi service khởi động lại.
+
 Mở URL Railway ở `/` để dùng UI một ô keyword. Khi submit, Hub tạo yêu cầu tìm kiếm. Worker trên Mac lấy yêu cầu bằng `WORKER_KEY`, dùng Chromium với phiên LinkedIn local rồi gửi kết quả về Hub. UI tự cập nhật khi xong.
 Worker chỉ đọc trang kết quả Companies đầu tiên, sau đó mở tuần tự từng trang company tìm thấy. Trên mỗi trang, worker lấy tên, URL và các company URL trong mục **People also viewed** rồi gửi kết quả về Hub. Các công ty được gợi ý chỉ được lưu kèm công ty nguồn, không tự động mở tiếp.
 
