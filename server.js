@@ -142,7 +142,7 @@ async function runContactBatch(request, urls, apolloKey) {
   if (request.contactBatch.status === 'running') request.contactBatch.status = 'done';
   const profiles = [...new Set(urls.map(url => contactTargets(request, url)[0]?.contact?.url).filter(Boolean))];
   if (profiles.length) {
-    const job = addJob({ profiles, label: `CEO · ${request.keyword}`, source: 'apollo' });
+    const job = addJob({ profiles, label: `Contact · ${request.keyword}`, source: 'apollo' });
     request.scanJobId = job.id;
   }
   save();
@@ -186,11 +186,11 @@ function searchView(request) {
       : workerOnline ? 'Đang chờ worker Mac nhận job…' : 'Worker Mac chưa kết nối. Hãy chạy npm run worker trên Mac.'
     : request.status === 'running' ? 'Đang tìm trên LinkedIn…'
     : request.status === 'error' ? request.error
-    : request.contactBatch?.status === 'running' ? `Đang tìm CEO qua Apollo… ${request.contactBatch.completed}/${request.contactBatch.total}`
+    : request.contactBatch?.status === 'running' ? `Đang tìm người liên hệ qua Apollo… ${request.contactBatch.completed}/${request.contactBatch.total}`
     : request.contactBatch?.status === 'error' ? `Tìm thấy ${request.companies.length} công ty · ${request.contactBatch.error}`
-    : scan && scan.job.status !== 'done' ? `Đã tra ${companyTotal} công ty · đang quét ${scanDone}/${scan.job.items.length} profile CEO trên Mac…`
-    : scan ? `Đã tra ${companyTotal} công ty · quét ${scanSuccess}/${scan.job.items.length} profile CEO thành công`
-    : `Đã tra ${companyTotal} công ty · không tìm thấy profile CEO để quét`;
+    : scan && scan.job.status !== 'done' ? `Đã tra ${companyTotal} công ty · đang quét ${scanDone}/${scan.job.items.length} profile liên hệ trên Mac…`
+    : scan ? `Đã tra ${companyTotal} công ty · quét ${scanSuccess}/${scan.job.items.length} profile liên hệ thành công`
+    : `Đã tra ${companyTotal} công ty · không tìm thấy profile liên hệ để quét`;
   return { id: request.id, keyword: request.keyword, createdAt: request.createdAt,
     phase: request.status, queuePosition,
     active: ['queued', 'running'].includes(request.status) || request.contactBatch?.status === 'running' || !!(scan && scan.job.status !== 'done'),
