@@ -175,12 +175,15 @@ function scanState(request) {
 }
 function searchView(request) {
   const workerOnline = Date.now() - (state.worker?.heartbeat || 0) < 15000;
+  const pendingSearches = state.searchRequests.slice().reverse().filter(item => ['queued', 'running'].includes(item.status));
+  const queuePosition = request.status === 'queued' ? pendingSearches.findIndex(item => item.id === request.id) + 1 : null;
   const scan = scanState(request);
   const scanDone = scan?.job.items.filter(item => ['done', 'error'].includes(item.status)).length || 0;
   const scanSuccess = scan?.job.items.filter(item => item.status === 'done').length || 0;
   const companyTotal = request.contactBatch?.total || 0;
   const status = request.status === 'queued'
-    ? workerOnline ? 'Đang chờ worker Mac nhận job…' : 'Worker Mac chưa kết nối. Hãy chạy npm run worker trên Mac.'
+    ? queuePosition > 1 ? `Đang chờ trong hàng đợi · vị trí ${queuePosition}`
+      : workerOnline ? 'Đang chờ worker Mac nhận job…' : 'Worker Mac chưa kết nối. Hãy chạy npm run worker trên Mac.'
     : request.status === 'running' ? 'Đang tìm trên LinkedIn…'
     : request.status === 'error' ? request.error
     : request.contactBatch?.status === 'running' ? `Đang tìm CEO qua Apollo… ${request.contactBatch.completed}/${request.contactBatch.total}`
@@ -189,6 +192,7 @@ function searchView(request) {
     : scan ? `Đã tra ${companyTotal} công ty · quét ${scanSuccess}/${scan.job.items.length} profile CEO thành công`
     : `Đã tra ${companyTotal} công ty · không tìm thấy profile CEO để quét`;
   return { id: request.id, keyword: request.keyword, createdAt: request.createdAt,
+    phase: request.status, queuePosition,
     active: ['queued', 'running'].includes(request.status) || request.contactBatch?.status === 'running' || !!(scan && scan.job.status !== 'done'),
     workerOnline, contactBatch: request.contactBatch || null,
     scanBatch: scan ? { jobId: scan.job.id, status: scan.job.status, total: scan.job.items.length, completed: scanDone } : null,
@@ -197,10 +201,14 @@ function searchView(request) {
 function queueSearch(body) {
   const keyword = typeof body.keyword === 'string' ? body.keyword.trim() : '';
   if (!keyword || keyword.length > 200) return { error: 'Keyword phải dài từ 1 đến 200 ký tự', code: 400 };
-  if (state.searchRequests.some(x => x.status === 'queued' || x.status === 'running')) return { error: 'Đang có lượt tìm kiếm chạy', code: 409 };
   const request = { id: 'search_' + Date.now().toString(36) + crypto.randomBytes(3).toString('hex'), keyword, status: 'queued', createdAt: Date.now(), companies: [], error: '' };
   state.searchRequests.unshift(request); save();
   return { request };
+}
+function searchInProgress(request) {
+  if (request.status === 'running' || request.contactBatch?.status === 'running') return true;
+  const scanJob = state.jobs.find(job => job.id === request.scanJobId);
+  return !!scanJob && scanJob.status !== 'done';
 }
 const csvCell = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
 const COLS = ['url', 'status', 'name', 'headline', 'connections', 'about', 'experience', 'error', 'meta'];
@@ -275,7 +283,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/health') return send(res, 200, { ok: !storageError, service: 'fscout-hub', storage: store.kind, storageHealthy: !storageError, paused: state.paused, pauseReason: state.pauseReason, workerOnline: Date.now() - (w.heartbeat || 0) < 60000, queued: state.jobs.reduce((n, j) => n + j.items.filter(i => i.status === 'queued').length, 0) });
     if (req.method === 'POST' && p === '/api/search') {
       const queued = queueSearch(await readBody(req));
-      return queued.error ? send(res, queued.code, { error: queued.error }) : send(res, 202, { id: queued.request.id });
+      return queued.error ? send(res, queued.code, { error: queued.error }) : send(res, 202, { id: queued.request.id, queuePosition: searchView(queued.request).queuePosition });
     }
     if (req.method === 'GET' && p === '/api/status') {
       const request = state.searchRequests.find(x => x.id === u.searchParams.get('id'));
@@ -290,7 +298,8 @@ const server = http.createServer(async (req, res) => {
       if (p === '/worker/heartbeat') { save(); return send(res, 200, { ok: true, paused: state.paused }); }
       if (p === '/worker/search-claim') {
         state.worker.heartbeat = Date.now();
-        const request = state.searchRequests.find(x => x.status === 'queued');
+        if (state.searchRequests.some(searchInProgress)) return send(res, 200, { item: null });
+        const request = state.searchRequests.slice().reverse().find(x => x.status === 'queued');
         if (!request) return send(res, 200, { item: null });
         request.status = 'running'; request.claimedAt = Date.now(); request.claimToken = crypto.randomBytes(16).toString('hex'); save();
         return send(res, 200, { item: { id: request.id, keyword: request.keyword, claimToken: request.claimToken } });
@@ -355,10 +364,10 @@ const server = http.createServer(async (req, res) => {
     if (p.startsWith('/v1/') && !eq(req.headers['x-api-key'], API_KEY)) return send(res, 401, { error: 'Cần header x-api-key' });
     if (req.method === 'POST' && p === '/v1/searches') {
       const queued = queueSearch(await readBody(req));
-      return queued.error ? send(res, queued.code, { error: queued.error }) : send(res, 202, { id: queued.request.id, statusUrl: `${BASE}/v1/searches/${queued.request.id}` });
+      return queued.error ? send(res, queued.code, { error: queued.error }) : send(res, 202, { id: queued.request.id, queuePosition: searchView(queued.request).queuePosition, statusUrl: `${BASE}/v1/searches/${queued.request.id}` });
     }
     if (req.method === 'GET' && p === '/v1/searches')
-      return send(res, 200, state.searchRequests.map(request => ({ id: request.id, keyword: request.keyword, createdAt: request.createdAt, status: request.status, active: searchView(request).active, scanJobId: request.scanJobId || null })));
+      return send(res, 200, state.searchRequests.map(request => ({ id: request.id, keyword: request.keyword, createdAt: request.createdAt, status: request.status, active: searchView(request).active, queuePosition: searchView(request).queuePosition, scanJobId: request.scanJobId || null })));
     const searchMatch = p.match(/^\/v1\/searches\/(search_[a-z0-9]+)$/);
     if (req.method === 'GET' && searchMatch) {
       const request = state.searchRequests.find(item => item.id === searchMatch[1]);
