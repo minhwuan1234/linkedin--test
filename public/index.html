@@ -7,14 +7,14 @@
 <style>
 :root{font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-feature-settings:"ss01" 1;color:#f6f9fc;background:#07111f;--bg:#07111f;--bg-soft:#0b1728;--panel:#101d30;--panel-raised:#14253b;--panel-hover:#182b45;--border:#20334b;--border-strong:#304966;--text:#f6f9fc;--muted:#a7b7ca;--faint:#72859d;--accent:#635bff;--green:#2dd4bf;--green-soft:rgba(45,212,191,.13);--amber:#f5b94c;--amber-soft:rgba(245,185,76,.14);--red:#f4778b;--red-soft:rgba(244,119,139,.14);--blue:#66a8ff;--blue-soft:rgba(102,168,255,.14)}
 *{box-sizing:border-box}
-body{margin:0;min-height:100dvh;background:var(--bg)}
+body{margin:0;min-height:100dvh;padding-left:280px;background:var(--bg)}
 main{width:min(960px,calc(100% - 40px));min-height:100dvh;margin:auto;display:flex;flex-direction:column}
 body:not(.started) main{justify-content:center;align-items:center;gap:24px}
 body:not(.started) #conversation{display:none}
 #intro{display:none}
 body:not(.started) #intro{display:block;width:min(760px,100%);text-align:center}
 #intro h1{margin:0;font-size:clamp(28px,4vw,38px);font-weight:400;line-height:1.18;letter-spacing:-.025em}
-body:not(.started) form{position:static;width:min(760px,100%);margin:0;padding:0}
+body:not(.started) #form{position:static;width:min(760px,100%);margin:0;padding:0}
 #conversation{flex:1;padding:48px 0 32px}
 .overview,.company,.empty{border:1px solid var(--border);border-radius:12px;background:var(--panel)}
 .overview{padding:24px}
@@ -36,7 +36,7 @@ body:not(.started) form{position:static;width:min(760px,100%);margin:0;padding:0
 .company-url,.person-url{display:block;overflow-wrap:anywhere;color:var(--faint);font-size:13px;line-height:1.4}
 a{color:var(--text);text-decoration:none}
 a:hover{text-decoration:underline;text-underline-offset:3px}
-a:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+a:focus-visible,input:focus-visible,summary:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .contact{margin:20px 0 0 48px;padding:18px;border:1px solid var(--border);border-radius:8px;background:var(--bg-soft)}
 .contact-top,.suggestion-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
 .person-name{display:block;margin-top:7px;font-size:16px;font-weight:500;line-height:1.3}
@@ -71,16 +71,54 @@ a:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(
 .suggestion-name{font-size:15px;font-weight:500;line-height:1.35}
 .suggestion .contact{margin:14px 0 0;padding:14px;background:var(--panel)}
 .empty{padding:24px;color:var(--muted);font-size:14px}
+.sidebar{position:fixed;inset:0 auto 0 0;z-index:30;display:flex;flex-direction:column;width:280px;padding:18px 12px 14px;border-right:1px solid var(--border);background:var(--bg-soft)}
+.sidebar-head{display:flex;align-items:center;justify-content:space-between;min-height:38px;padding:0 10px;font-size:17px;font-weight:600;letter-spacing:-.02em}
+.sidebar-close,.sidebar-toggle{display:none}
+.new-search{min-height:40px;margin:18px 4px 25px;padding:0 12px;text-align:left;border:1px solid var(--border-strong);border-radius:8px;background:var(--panel);color:var(--text);font:inherit;font-size:13px;cursor:pointer}
+.new-search:hover,.history-item:hover,.history-more:hover{background:var(--panel-hover)}
+.sidebar-label{padding:0 10px 10px;color:var(--faint);font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
+.history-list{flex:1;overflow:auto;display:grid;align-content:start;gap:4px}
+.history-item{display:block;width:100%;padding:12px 10px;text-align:left;border:0;border-radius:8px;background:transparent;color:var(--text);font:inherit;cursor:pointer}
+.history-item[aria-current="true"]{background:var(--panel-raised)}
+.history-keyword{display:block;font-size:13px;font-weight:600;line-height:1.4;overflow-wrap:anywhere}
+.history-meta,.history-preview{display:block;margin-top:5px;color:var(--muted);font-size:11px;line-height:1.45;overflow-wrap:anywhere}
+.history-preview{color:var(--text)}
+.history-more{min-height:38px;margin:10px 4px 0;border:1px solid var(--border-strong);border-radius:8px;background:var(--panel);color:var(--text);font:inherit;font-size:12px;cursor:pointer}
+.history-more[hidden],.sidebar-backdrop[hidden]{display:none}
+.history-error{padding:10px;color:var(--red);font-size:12px}
+.history-auth{padding:10px;color:var(--muted);font-size:12px;line-height:1.5}
+.history-auth[hidden]{display:none}
+.history-auth p{margin:0 0 12px}
+.history-auth form{position:static;margin:0;padding:0;border:0;background:transparent}
+.history-auth input{min-height:40px;padding:8px 10px;font-size:13px}
+.history-auth button{width:100%;min-height:38px;margin-top:8px;border:1px solid var(--border-strong);border-radius:8px;background:var(--panel-raised);color:var(--text);font:inherit;font-size:12px;cursor:pointer}
+.history-auth .history-error{padding:8px 0 0}
+.sidebar-backdrop{display:none}
 form{position:sticky;bottom:0;margin-top:auto;padding:16px 0 24px;background:var(--bg)}
-body.started form{border-top:1px solid var(--border)}
+body.started #form{border-top:1px solid var(--border)}
 input{width:100%;min-height:56px;padding:15px 18px;border:1px solid var(--border-strong);border-radius:8px;background:var(--bg-soft);color:var(--text);font:inherit;font-size:15px;outline:none}
 input:focus{border-color:var(--accent);outline:2px solid var(--accent);outline-offset:2px}
 input:disabled{opacity:.65}
-@media(max-width:600px){main{width:calc(100% - 28px)}#conversation{padding:24px 0}.overview,.company{padding:18px}.metrics{gap:8px;margin-top:18px}.metric{padding:12px}.metric-value{font-size:21px}.metric-label{font-size:11px}.company-head{gap:10px}.company-title{font-size:19px}.contact,.suggestions{margin-left:0}.contact-top{display:flex;flex-direction:column}.contact-top .badge{margin-top:8px}.scan-fields{grid-template-columns:1fr}.suggestion{padding:12px}form{padding-bottom:16px}}
+@media(max-width:760px){body{padding-left:0}.sidebar{transform:translateX(-100%);transition:transform .2s}.sidebar.open{transform:translateX(0)}.sidebar-toggle{position:fixed;top:14px;left:14px;z-index:20;display:block;min-height:36px;padding:0 12px;border:1px solid var(--border-strong);border-radius:8px;background:var(--bg-soft);color:var(--text);font:inherit;font-size:12px;cursor:pointer}.sidebar-close{display:block;width:32px;height:32px;border:1px solid var(--border-strong);border-radius:8px;background:var(--panel);color:var(--text);font:inherit;font-size:18px;cursor:pointer}.sidebar-backdrop:not([hidden]){position:fixed;inset:0;z-index:25;display:block;background:rgba(0,0,0,.6)}#conversation{padding-top:64px}}
+@media(max-width:600px){main{width:calc(100% - 28px)}#conversation{padding-bottom:24px}.overview,.company{padding:18px}.metrics{gap:8px;margin-top:18px}.metric{padding:12px}.metric-value{font-size:21px}.metric-label{font-size:11px}.company-head{gap:10px}.company-title{font-size:19px}.contact,.suggestions{margin-left:0}.contact-top{display:flex;flex-direction:column}.contact-top .badge{margin-top:8px}.scan-fields{grid-template-columns:1fr}.suggestion{padding:12px}form{padding-bottom:16px}}
 @media(prefers-reduced-motion:reduce){.scan-more summary::after{transition:none}}
 </style>
 </head>
 <body>
+<aside id="history-sidebar" class="sidebar" aria-label="Lịch sử tìm kiếm">
+  <div class="sidebar-head"><span>F.Scout</span><button id="sidebar-close" class="sidebar-close" type="button" aria-label="Đóng lịch sử">×</button></div>
+  <button id="new-search" class="new-search" type="button">＋ Tìm kiếm mới</button>
+  <div class="sidebar-label">Lịch sử</div>
+  <div id="history-auth" class="history-auth" hidden>
+    <p>Nhập API key của F.Scout để xem lịch sử đã lưu.</p>
+    <form id="history-login"><input id="history-key" type="password" aria-label="F.Scout API key" autocomplete="off" required><button type="submit">Mở lịch sử</button></form>
+    <div id="history-auth-error" class="history-error" role="alert"></div>
+  </div>
+  <div id="history-list" class="history-list" aria-live="polite"></div>
+  <button id="history-more" class="history-more" type="button" hidden>Tải thêm</button>
+</aside>
+<button id="sidebar-toggle" class="sidebar-toggle" type="button" aria-controls="history-sidebar" aria-expanded="false">☰ Lịch sử</button>
+<div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
 <main>
   <section id="intro" aria-labelledby="intro-title">
     <h1 id="intro-title">Tìm công ty và quét hồ sơ người liên hệ.</h1>
@@ -103,8 +141,16 @@ const status=document.querySelector('#status');
 const queueNotice=document.querySelector('#queue-notice');
 const results=document.querySelector('#results');
 const metrics=document.querySelector('#metrics');
+const historySidebar=document.querySelector('#history-sidebar');
+const historyList=document.querySelector('#history-list');
+const historyMore=document.querySelector('#history-more');
+const historyAuth=document.querySelector('#history-auth');
+const historyAuthError=document.querySelector('#history-auth-error');
+const sidebarToggle=document.querySelector('#sidebar-toggle');
+const sidebarBackdrop=document.querySelector('#sidebar-backdrop');
 let timer,searchId,lastRendered='';
 let openedProfiles=new Set();
+let historyItems=[],historyNextOffset=null;
 function el(tag,className,text){
   const node=document.createElement(tag);
   if(className)node.className=className;
@@ -117,6 +163,78 @@ function link(url,label,className){
   return node;
 }
 function badge(label,tone){return el('span','badge badge--'+tone,label)}
+function closeSidebar(){
+  historySidebar.classList.remove('open');
+  sidebarToggle.setAttribute('aria-expanded','false');
+  sidebarBackdrop.hidden=true;
+}
+function renderHistory(){
+  const nodes=historyItems.map(item=>{
+    const button=el('button','history-item');
+    button.type='button';button.setAttribute('aria-current',item.id===searchId?'true':'false');
+    button.append(el('span','history-keyword',item.keyword));
+    const date=new Date(item.createdAt).toLocaleString('vi-VN',{dateStyle:'short',timeStyle:'short'});
+    const state=item.status==='active'?'Đang xử lý':item.status==='error'?'Có lỗi':'Hoàn tất';
+    button.append(el('span','history-meta',`${date} · ${state} · ${item.companyCount} công ty · ${item.scannedCount} profile`));
+    if(item.companies?.length)button.append(el('span','history-preview',item.companies.join(', ')+(item.companyCount>item.companies.length?'…':'')));
+    for(const profile of item.profiles||[])button.append(el('span','history-meta',`↳ ${profile.name}${profile.headline?' · '+profile.headline:''}`));
+    button.addEventListener('click',()=>openSearch(item.id));
+    return button;
+  });
+  historyList.replaceChildren(...(nodes.length?nodes:[el('div','empty','Chưa có lần quét nào.') ]));
+  historyMore.hidden=historyNextOffset===null;
+}
+async function loadHistory(reset=false){
+  const offset=reset?0:historyNextOffset;
+  if(offset===null)return;
+  try{
+    const response=await fetch(`/api/history?offset=${offset}&limit=20`);
+    const data=await response.json();
+    if(response.status===401){
+      historyAuth.hidden=false;historyItems=[];historyNextOffset=null;
+      historyList.replaceChildren();historyMore.hidden=true;
+      return;
+    }
+    if(!response.ok)throw Error(data.error||'Không tải được lịch sử');
+    historyAuth.hidden=true;historyAuthError.textContent='';
+    historyItems=reset?data.items:[...historyItems,...data.items];
+    historyNextOffset=data.nextOffset;
+    renderHistory();
+  }catch(error){
+    if(!historyItems.length)historyList.replaceChildren(el('div','history-error',error.message));
+  }
+}
+document.querySelector('#history-login').addEventListener('submit',async event=>{
+  event.preventDefault();
+  const key=document.querySelector('#history-key');
+  historyAuthError.textContent='';
+  try{
+    const response=await fetch('/api/history/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({key:key.value})});
+    const data=await response.json();
+    if(!response.ok)throw Error(data.error||'Không đăng nhập được');
+    key.value='';historyAuth.hidden=true;
+    await loadHistory(true);
+    if(searchId){const active=await poll();if(active&&!timer)timer=setInterval(poll,1200)}
+  }catch(error){historyAuthError.textContent=error.message}
+});
+sidebarToggle.addEventListener('click',()=>{
+  const open=!historySidebar.classList.contains('open');
+  historySidebar.classList.toggle('open',open);
+  sidebarToggle.setAttribute('aria-expanded',String(open));
+  sidebarBackdrop.hidden=!open;
+});
+document.querySelector('#sidebar-close').addEventListener('click',closeSidebar);
+sidebarBackdrop.addEventListener('click',closeSidebar);
+document.addEventListener('keydown',event=>{if(event.key==='Escape')closeSidebar()});
+historyMore.addEventListener('click',()=>loadHistory());
+document.querySelector('#new-search').addEventListener('click',()=>{
+  clearInterval(timer);searchId=null;lastRendered='';openedProfiles=new Set();
+  document.body.classList.remove('started');
+  input.disabled=false;input.value='';status.textContent='';queueNotice.hidden=true;
+  results.replaceChildren();metrics.replaceChildren();
+  const url=new URL(location.href);url.searchParams.delete('search');history.replaceState(null,'',url);
+  renderHistory();closeSidebar();input.focus();
+});
 function contactStatus(contact){
   if(!contact)return ['Chờ Apollo','info'];
   if(contact.status==='pending')return ['Đang tìm liên hệ','pending'];
@@ -239,27 +357,55 @@ form.addEventListener('submit',async event=>{
   if(!keyword)return;
   document.body.classList.add('started');
   input.disabled=true;status.textContent='Đang tìm công ty…';
-  searchId=null;lastRendered='';openedProfiles=new Set();results.replaceChildren();metrics.replaceChildren();clearInterval(timer);
+  searchId=null;lastRendered='';openedProfiles=new Set();results.replaceChildren();metrics.replaceChildren();clearInterval(timer);timer=null;
   queueNotice.hidden=true;
   try{
     const response=await fetch('/api/search',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({keyword})});
     const data=await response.json();
     if(!response.ok)throw Error(data.error||'Không tìm được kết quả');
-    searchId=data.id||null;timer=setInterval(poll,1200);await poll();
+    sessionStorage.setItem('fscout:view:'+data.id,data.viewToken);
+    input.value='';
+    await openSearch(data.id);
   }catch(error){status.textContent=error.message;queueNotice.hidden=true;input.disabled=false}
 });
+async function openSearch(id){
+  clearInterval(timer);timer=null;searchId=id;lastRendered='';openedProfiles=new Set();
+  document.body.classList.add('started');
+  input.disabled=true;status.textContent='Đang tải kết quả…';queueNotice.hidden=true;
+  results.replaceChildren();metrics.replaceChildren();
+  const url=new URL(location.href);url.searchParams.set('search',id);history.replaceState(null,'',url);
+  renderHistory();closeSidebar();window.scrollTo({top:0});
+  const active=await poll();
+  if(active && searchId===id)timer=setInterval(poll,1200);
+  await loadHistory(true);
+}
 async function poll(){
+  const id=searchId;
+  if(!id)return false;
   try{
-    const response=await fetch('/api/status?id='+encodeURIComponent(searchId));
+    const viewToken=sessionStorage.getItem('fscout:view:'+id);
+    const response=await fetch('/api/status?id='+encodeURIComponent(id),{headers:viewToken?{'x-search-token':viewToken}:{}});
     const data=await response.json();
+    if(searchId!==id)return false;
     if(!response.ok)throw Error(data.error||'Mất kết nối');
     status.textContent=data.status||'';
     queueNotice.hidden=data.phase!=='queued';
     if(!queueNotice.hidden)queueNotice.textContent=data.queuePosition>1?`Trong hàng chờ · vị trí ${data.queuePosition}`:'Trong hàng chờ · tiếp theo';
     render(data);
-    if(!data.active){clearInterval(timer);input.disabled=false}
-  }catch(error){status.textContent=error.message;queueNotice.hidden=true;clearInterval(timer);input.disabled=false}
+    if(!data.active){
+      if(timer){clearInterval(timer);timer=null;void loadHistory(true)}
+      input.disabled=false;
+    }
+    return data.active;
+  }catch(error){
+    if(searchId!==id)return false;
+    status.textContent=error.message;queueNotice.hidden=true;clearInterval(timer);timer=null;input.disabled=false;
+    return false;
+  }
 }
+void loadHistory(true);
+const initialSearch=new URL(location.href).searchParams.get('search');
+if(initialSearch)void openSearch(initialSearch);
 </script>
 </body>
 </html>
