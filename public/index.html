@@ -194,7 +194,7 @@ function renderCompany(company,index){
 function render(data){
   const signature=JSON.stringify([data.companies,data.contactBatch,data.scanBatch]);
   if(signature===lastRendered)return;
-  openedProfiles=new Set([...results.querySelectorAll('details[data-profile]:open')].map(node=>node.dataset.profile));
+  openedProfiles=new Set([...results.querySelectorAll('details[data-profile][open]')].map(node=>node.dataset.profile));
   lastRendered=signature;
   const companies=data.companies||[];
   const unique=new Map();
