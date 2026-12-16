@@ -7,7 +7,16 @@ Repo gồm hai tiến trình riêng:
 
 ## Hub trên Railway
 
-Deploy từ thư mục gốc với `npm start`. Đặt `API_KEY`, `WORKER_KEY`, `APOLLO_API_KEY`, và cấu hình volume bền vững cho `DATA_DIR` nếu cần giữ kết quả sau khi Railway khởi động lại. Hub lưu kết quả company trong cùng `state.json` với jobs.
+Deploy từ thư mục gốc với `npm start`. Đặt `API_KEY`, `WORKER_KEY`, `APOLLO_API_KEY` và `DATABASE_URL` trên service Railway. Hub dùng PostgreSQL khi có `DATABASE_URL`; chế độ file `DATA_DIR/state.json` chỉ dành cho chạy local. Railway tham chiếu biến `DATABASE_URL` từ service Postgres trong cùng project. Các lượt cũ trong file không được nhập vào Postgres; database bắt đầu lưu từ khi tính năng này được bật.
+
+Postgres tạo bốn bảng:
+
+- `fscout_searches`: keyword, thời điểm, trạng thái, tiến độ Apollo/scan, công ty nguồn và công ty gợi ý, CEO tìm được.
+- `fscout_company_searches`: kết quả tìm LinkedIn Companies và các URL trong **People also viewed**.
+- `fscout_scan_jobs`: URL profile, trạng thái từng item, tên, headline, connections, About, Experience, lỗi, callback và thời điểm xử lý.
+- `fscout_app_state`: trạng thái tạm dừng và thông tin worker.
+
+Mỗi bảng lưu thêm `payload jsonb` để giữ cấu trúc kết quả đầy đủ cho API. Khóa API, khóa worker, Apollo key và phiên đăng nhập LinkedIn không được lưu trong các bảng này. API `/health` báo `storage: "postgres"` khi kết nối database thành công.
 
 ## Kết nối từ tool khác
 
@@ -23,7 +32,7 @@ API trả `202` với `id` và `statusUrl`. Gọi `GET statusUrl` với cùng he
 
 Tool đã có URL `/in/...` có thể gọi `POST /v1/scans` với `{ "profiles": ["https://www.linkedin.com/in/example/"], "label": "batch name" }`, rồi đọc `statusUrl` hoặc tải `csvUrl` trong phản hồi. `callbackUrl` và `callbackEach` là tùy chọn nếu tool muốn Hub POST kết quả về endpoint của mình. Các URL trùng trong cùng job được bỏ qua. Company URL `/company/...` không hợp lệ cho endpoint quét profile.
 
-Worker trên Mac phải online để tìm LinkedIn và quét profile. Railway cần volume bền vững nếu các tool khác sẽ đọc lại job sau khi deploy hoặc restart; nếu chưa cấu hình volume, dữ liệu trong `state.json` có thể mất khi service khởi động lại.
+Worker trên Mac phải online để tìm LinkedIn và quét profile. Kết quả mới trong Postgres vẫn còn sau khi app Railway deploy hoặc restart.
 
 Mở URL Railway ở `/` để dùng UI một ô keyword. Khi submit, Hub tạo yêu cầu tìm kiếm. Worker trên Mac lấy yêu cầu bằng `WORKER_KEY`, dùng Chromium với phiên LinkedIn local rồi gửi kết quả về Hub. UI tự cập nhật khi xong.
 Worker chỉ đọc trang kết quả Companies đầu tiên, sau đó mở tuần tự từng trang company tìm thấy. Trên mỗi trang, worker lấy tên, URL và các company URL trong mục **People also viewed** rồi gửi kết quả về Hub. Các công ty được gợi ý chỉ được lưu kèm công ty nguồn, không tự động mở tiếp.
