@@ -54,6 +54,7 @@ a:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(
 .scan-section p{margin:7px 0 0;color:var(--muted);font-size:13px;line-height:1.6;white-space:pre-line;overflow-wrap:anywhere}
 .experience-list{margin:8px 0 0;padding-left:18px;color:var(--muted);font-size:13px;line-height:1.6}
 .experience-list li+li{margin-top:6px}
+.experience-visible{margin-top:14px;padding-top:14px;border-top:1px solid var(--border)}
 .contact-message{margin:9px 0 0;color:var(--muted);font-size:13px;line-height:1.5;overflow-wrap:anywhere}
 .contact-message--error{color:var(--red)}
 .suggestions{margin:24px 0 0 48px;padding-top:20px;border-top:1px solid var(--border)}
@@ -142,23 +143,31 @@ function renderContact(company){
       const fields=el('div','scan-fields');
       fields.append(field('Headline',result.headline||'Chưa có'),field('Connections',result.connections||'Không hiển thị'));
       node.append(fields);
-      if(result.about||result.experience?.length){
+      const experience=el('section','experience-visible');
+      experience.append(el('span','field-label','Experience'));
+      if(result.experience?.length){
+        const list=el('ul','experience-list');
+        for(const item of result.experience.slice(0,3))list.append(el('li','',[item.title,item.company,item.dates].filter(Boolean).join(' · ')));
+        experience.append(list);
+        if(result.experience.length>3){
+          const more=el('details','scan-more');
+          more.dataset.profile=contact.url+'#experience';
+          more.open=openedProfiles.has(more.dataset.profile);
+          more.append(el('summary','',`Xem thêm ${result.experience.length-3} kinh nghiệm`));
+          const rest=el('ul','experience-list');
+          for(const item of result.experience.slice(3))rest.append(el('li','',[item.title,item.company,item.dates].filter(Boolean).join(' · ')));
+          more.append(rest);experience.append(more);
+        }
+      }else experience.append(el('p','contact-message','LinkedIn không hiển thị Experience của profile này.'));
+      node.append(experience);
+      if(result.about){
         const details=el('details','scan-more');
         details.dataset.profile=contact.url;
         details.open=openedProfiles.has(contact.url);
-        details.append(el('summary','',`Xem nội dung profile${result.experience?.length?` · ${result.experience.length} kinh nghiệm`:''}`));
-        if(result.about){
-          const about=el('div','scan-section');
-          about.append(el('span','field-label','About'),el('p','',result.about));
-          details.append(about);
-        }
-        if(result.experience?.length){
-          const experience=el('div','scan-section');
-          experience.append(el('span','field-label','Experience'));
-          const list=el('ul','experience-list');
-          for(const item of result.experience)list.append(el('li','',[item.title,item.company,item.dates].filter(Boolean).join(' · ')));
-          experience.append(list);details.append(experience);
-        }
+        details.append(el('summary','','Xem About'));
+        const about=el('div','scan-section');
+        about.append(el('span','field-label','About'),el('p','',result.about));
+        details.append(about);
         node.append(details);
       }
     }
