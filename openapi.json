@@ -1,0 +1,46 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "F.Scout Hub API",
+    "version": "1.0.0",
+    "description": "Tìm LinkedIn Companies, tra CEO qua Apollo và quét profile bằng worker trên Mac. Gọi API từ server của tool tích hợp; giữ x-api-key ở phía server."
+  },
+  "servers": [{ "url": "https://linkedin-test-production-8d047489.up.railway.app" }],
+  "security": [{ "ApiKey": [] }],
+  "components": {
+    "securitySchemes": {
+      "ApiKey": { "type": "apiKey", "in": "header", "name": "x-api-key" }
+    },
+    "schemas": {
+      "Error": { "type": "object", "properties": { "error": { "type": "string" } } },
+      "SearchRequest": { "type": "object", "required": ["keyword"], "properties": { "keyword": { "type": "string", "minLength": 1, "maxLength": 200 } } },
+      "ScanRequest": { "type": "object", "required": ["profiles"], "properties": {
+        "profiles": { "type": "array", "items": { "type": "string", "format": "uri", "description": "LinkedIn URL dạng /in/..." } },
+        "label": { "type": "string" }, "callbackUrl": { "type": "string", "format": "uri" }, "callbackEach": { "type": "boolean" }
+      } }
+    }
+  },
+  "paths": {
+    "/v1/searches": {
+      "post": {
+        "summary": "Bắt đầu tìm công ty, CEO và quét profile",
+        "operationId": "startSearch",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SearchRequest" } } } },
+        "responses": { "202": { "description": "Đã tạo lượt tìm", "content": { "application/json": { "schema": { "type": "object", "properties": { "id": { "type": "string" }, "statusUrl": { "type": "string", "format": "uri" } } } } } }, "400": { "description": "Keyword không hợp lệ" }, "409": { "description": "Đang có lượt tìm khác" } }
+      },
+      "get": { "summary": "Liệt kê lượt tìm", "operationId": "listSearches", "responses": { "200": { "description": "Danh sách lượt tìm", "content": { "application/json": { "schema": { "type": "array", "items": { "type": "object" } } } } } } }
+    },
+    "/v1/searches/{id}": {
+      "get": { "summary": "Đọc tiến độ và kết quả công ty, CEO, profile", "operationId": "getSearch", "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }], "responses": { "200": { "description": "Kết quả, active=true khi còn xử lý", "content": { "application/json": { "schema": { "type": "object", "properties": { "id": { "type": "string" }, "keyword": { "type": "string" }, "active": { "type": "boolean" }, "workerOnline": { "type": "boolean" }, "contactBatch": { "type": "object", "nullable": true }, "scanBatch": { "type": "object", "nullable": true }, "companies": { "type": "array", "items": { "type": "object" } } } } } } }, "404": { "description": "Không thấy lượt tìm" } } }
+    },
+    "/v1/scans": {
+      "post": { "summary": "Quét danh sách URL profile LinkedIn", "operationId": "startScan", "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ScanRequest" } } } }, "responses": { "202": { "description": "Đã tạo job", "content": { "application/json": { "schema": { "type": "object", "properties": { "jobId": { "type": "string" }, "queued": { "type": "integer" }, "statusUrl": { "type": "string", "format": "uri" }, "csvUrl": { "type": "string", "format": "uri" } } } } } } } }
+    },
+    "/v1/scans/{id}": {
+      "get": { "summary": "Đọc trạng thái và kết quả từng profile", "operationId": "getScan", "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }], "responses": { "200": { "description": "Job và kết quả profile", "content": { "application/json": { "schema": { "type": "object", "properties": { "id": { "type": "string" }, "status": { "type": "string" }, "results": { "type": "array", "items": { "type": "object" } } } } } } } } }
+    },
+    "/v1/scans/{id}/csv": {
+      "get": { "summary": "Tải CSV kết quả quét", "operationId": "downloadScanCsv", "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }], "responses": { "200": { "description": "CSV", "content": { "text/csv": { "schema": { "type": "string" } } } } } }
+    }
+  }
+}
