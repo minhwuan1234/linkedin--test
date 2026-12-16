@@ -237,15 +237,17 @@ http.createServer(async (req, res) => {
       const workerOnline = Date.now() - (state.worker?.heartbeat || 0) < 15000;
       const scan = scanState(request);
       const scanDone = scan?.job.items.filter(item => ['done', 'error'].includes(item.status)).length || 0;
+      const scanSuccess = scan?.job.items.filter(item => item.status === 'done').length || 0;
+      const companyTotal = request.contactBatch?.total || 0;
       const status = request.status === 'queued'
         ? workerOnline ? 'Đang chờ worker Mac nhận job…' : 'Worker Mac chưa kết nối. Hãy chạy npm run worker trên Mac.'
         : request.status === 'running' ? 'Đang tìm trên LinkedIn…'
         : request.status === 'error' ? request.error
         : request.contactBatch?.status === 'running' ? `Đang tìm CEO qua Apollo… ${request.contactBatch.completed}/${request.contactBatch.total}`
         : request.contactBatch?.status === 'error' ? `Tìm thấy ${request.companies.length} công ty · ${request.contactBatch.error}`
-        : scan && scan.job.status !== 'done' ? `Đang quét profile trên Mac… ${scanDone}/${scan.job.items.length}`
-        : scan ? `Đã quét ${scanDone} profile` 
-        : `Tìm thấy ${request.companies.length} công ty · đã tra CEO`;
+        : scan && scan.job.status !== 'done' ? `Đã tra ${companyTotal} công ty · đang quét ${scanDone}/${scan.job.items.length} profile CEO trên Mac…`
+        : scan ? `Đã tra ${companyTotal} công ty · quét ${scanSuccess}/${scan.job.items.length} profile CEO thành công`
+        : `Đã tra ${companyTotal} công ty · không tìm thấy profile CEO để quét`;
       return send(res, 200, { active: ['queued', 'running'].includes(request.status) || request.contactBatch?.status === 'running' || !!(scan && scan.job.status !== 'done'), workerOnline, contactBatch: request.contactBatch || null, scanBatch: scan ? { jobId: scan.job.id, status: scan.job.status, total: scan.job.items.length, completed: scanDone } : null, status, companies: scan?.companies || request.companies });
     }
     // ---- worker (Mac) ----
