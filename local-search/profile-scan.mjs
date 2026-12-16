@@ -3,6 +3,23 @@ import { resolve } from 'node:path';
 
 const profileDir = resolve(process.env.FSCOUT_BROWSER_PROFILE || '.browser-profile');
 
+export function parseExperienceText(text) {
+  const lines = String(text || '').split(/\r?\n/).map(line => line.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const experience = [];
+  for (let i = 2; i < lines.length; i++) {
+    const line = lines[i];
+    if (!/^(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+)?(?:19|20)\d{2}\s*[-–]\s*(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+)?(?:(?:19|20)\d{2}|Present|Hiện tại)/i.test(line)) continue;
+    const rawTitle = lines[i - 2];
+    const company = lines[i - 1].split(/\s[·•]\s/)[0].trim();
+    const title = rawTitle.split(/\s[—–]\s/)[0].trim();
+    if (!title || !company || /^(experience|kinh nghiệm)$/i.test(title)) continue;
+    const [dates, ...duration] = line.split(/\s[·•]\s/);
+    experience.push({ title, company, dates, duration: duration.join(' · ') });
+    if (experience.length === 30) break;
+  }
+  return experience.filter((item, index, all) => all.findIndex(other => other.title === item.title && other.company === item.company && other.dates === item.dates) === index);
+}
+
 export async function scanProfile(url) {
   const context = await chromium.launchPersistentContext(profileDir, { headless: false });
   try {
@@ -15,6 +32,7 @@ export async function scanProfile(url) {
       await page.mouse.wheel(0, 1200);
       await page.waitForTimeout(700);
     }
+    const profileUrl = page.url().split('?')[0];
     const data = await page.locator('main').evaluate(main => {
       const clean = value => (value || '').replace(/\s+/g, ' ').trim();
       const sections = [...main.querySelectorAll('section')];
@@ -40,7 +58,20 @@ export async function scanProfile(url) {
       return { name, headline, connections, about, experience };
     });
     if (!data.name) throw new Error('Không đọc được tên profile LinkedIn.');
-    return { url: page.url().split('?')[0], ...data };
+    try {
+      const detailsUrl = profileUrl.replace(/\/+$/, '') + '/details/experience/';
+      await page.goto(detailsUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+      if (page.url().startsWith(detailsUrl)) {
+        await page.getByText('Experience', { exact: true }).first().waitFor({ state: 'visible', timeout: 10000 });
+        for (let i = 0; i < 4; i++) { await page.mouse.wheel(0, 1200); await page.waitForTimeout(500); }
+        const detailsText = await page.locator('main').innerText();
+        const detailedExperience = parseExperienceText(detailsText);
+        if (detailedExperience.length) data.experience = detailedExperience;
+      }
+    } catch (error) {
+      console.warn('Không đọc được trang Experience:', error.message);
+    }
+    return { url: profileUrl, ...data };
   } finally {
     await context.close().catch(() => {});
   }
