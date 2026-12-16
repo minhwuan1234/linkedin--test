@@ -5,19 +5,72 @@
     "version": "1.0.0",
     "description": "Tìm LinkedIn Companies, ưu tiên CEO hoặc người liên hệ đầu tiên qua Apollo rồi quét profile bằng worker trên Mac. Gọi API từ server của tool tích hợp; giữ x-api-key ở phía server."
   },
-  "servers": [{ "url": "https://linkedin-test-production-8d047489.up.railway.app" }],
-  "security": [{ "ApiKey": [] }],
+  "servers": [
+    {
+      "url": "https://linkedin-test-production-8d047489.up.railway.app"
+    }
+  ],
+  "security": [
+    {
+      "ApiKey": []
+    }
+  ],
   "components": {
     "securitySchemes": {
-      "ApiKey": { "type": "apiKey", "in": "header", "name": "x-api-key" }
+      "ApiKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "x-api-key"
+      }
     },
     "schemas": {
-      "Error": { "type": "object", "properties": { "error": { "type": "string" } } },
-      "SearchRequest": { "type": "object", "required": ["keyword"], "properties": { "keyword": { "type": "string", "minLength": 1, "maxLength": 200 } } },
-      "ScanRequest": { "type": "object", "required": ["profiles"], "properties": {
-        "profiles": { "type": "array", "items": { "type": "string", "format": "uri", "description": "LinkedIn URL dạng /in/..." } },
-        "label": { "type": "string" }, "callbackUrl": { "type": "string", "format": "uri" }, "callbackEach": { "type": "boolean" }
-      } }
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        }
+      },
+      "SearchRequest": {
+        "type": "object",
+        "required": [
+          "keyword"
+        ],
+        "properties": {
+          "keyword": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        }
+      },
+      "ScanRequest": {
+        "type": "object",
+        "required": [
+          "profiles"
+        ],
+        "properties": {
+          "profiles": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uri",
+              "description": "LinkedIn URL dạng /in/..."
+            }
+          },
+          "label": {
+            "type": "string"
+          },
+          "callbackUrl": {
+            "type": "string",
+            "format": "uri"
+          },
+          "callbackEach": {
+            "type": "boolean"
+          }
+        }
+      }
     }
   },
   "paths": {
@@ -25,22 +78,364 @@
       "post": {
         "summary": "Bắt đầu tìm công ty, người liên hệ và quét profile",
         "operationId": "startSearch",
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SearchRequest" } } } },
-        "responses": { "202": { "description": "Đã thêm vào hàng chờ", "content": { "application/json": { "schema": { "type": "object", "properties": { "id": { "type": "string" }, "queuePosition": { "type": "integer", "minimum": 1 }, "statusUrl": { "type": "string", "format": "uri" } } } } } }, "400": { "description": "Keyword không hợp lệ" } }
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SearchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Đã thêm vào hàng chờ",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "queuePosition": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "statusUrl": {
+                      "type": "string",
+                      "format": "uri"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Keyword không hợp lệ"
+          }
+        }
       },
-      "get": { "summary": "Liệt kê lượt tìm", "operationId": "listSearches", "responses": { "200": { "description": "Danh sách lượt tìm", "content": { "application/json": { "schema": { "type": "array", "items": { "type": "object" } } } } } } }
+      "get": {
+        "summary": "Liệt kê lượt tìm",
+        "operationId": "listSearches",
+        "responses": {
+          "200": {
+            "description": "Danh sách lượt tìm",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     },
     "/v1/searches/{id}": {
-      "get": { "summary": "Đọc tiến độ và kết quả công ty, người liên hệ, profile", "operationId": "getSearch", "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }], "responses": { "200": { "description": "Kết quả, active=true khi còn xử lý", "content": { "application/json": { "schema": { "type": "object", "properties": { "id": { "type": "string" }, "keyword": { "type": "string" }, "phase": { "type": "string", "enum": ["queued", "running", "done", "error"] }, "queuePosition": { "type": "integer", "nullable": true, "minimum": 1 }, "active": { "type": "boolean" }, "workerOnline": { "type": "boolean" }, "contactBatch": { "type": "object", "nullable": true }, "scanBatch": { "type": "object", "nullable": true }, "companies": { "type": "array", "items": { "type": "object" } } } } } } }, "404": { "description": "Không thấy lượt tìm" } } }
+      "get": {
+        "summary": "Đọc tiến độ và kết quả công ty, người liên hệ, profile",
+        "operationId": "getSearch",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Kết quả, active=true khi còn xử lý",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "keyword": {
+                      "type": "string"
+                    },
+                    "phase": {
+                      "type": "string",
+                      "enum": [
+                        "queued",
+                        "running",
+                        "done",
+                        "error"
+                      ]
+                    },
+                    "queuePosition": {
+                      "type": "integer",
+                      "nullable": true,
+                      "minimum": 1
+                    },
+                    "active": {
+                      "type": "boolean"
+                    },
+                    "workerOnline": {
+                      "type": "boolean"
+                    },
+                    "contactBatch": {
+                      "type": "object",
+                      "nullable": true
+                    },
+                    "scanBatch": {
+                      "type": "object",
+                      "nullable": true
+                    },
+                    "companies": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "stage": {
+                      "type": "string",
+                      "enum": [
+                        "queued",
+                        "searching_companies",
+                        "finding_contacts",
+                        "scanning_profiles",
+                        "completed",
+                        "completed_with_errors",
+                        "failed"
+                      ]
+                    },
+                    "progress": {
+                      "type": "object",
+                      "properties": {
+                        "companiesFound": {
+                          "type": "integer"
+                        },
+                        "companiesToCheck": {
+                          "type": "integer"
+                        },
+                        "contactsChecked": {
+                          "type": "integer"
+                        },
+                        "contactsFound": {
+                          "type": "integer"
+                        },
+                        "profilesTotal": {
+                          "type": "integer"
+                        },
+                        "profilesCompleted": {
+                          "type": "integer"
+                        },
+                        "profilesSucceeded": {
+                          "type": "integer"
+                        },
+                        "profilesFailed": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Không thấy lượt tìm"
+          }
+        }
+      }
     },
     "/v1/scans": {
-      "post": { "summary": "Quét danh sách URL profile LinkedIn", "operationId": "startScan", "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ScanRequest" } } } }, "responses": { "202": { "description": "Đã tạo job", "content": { "application/json": { "schema": { "type": "object", "properties": { "jobId": { "type": "string" }, "queued": { "type": "integer" }, "statusUrl": { "type": "string", "format": "uri" }, "csvUrl": { "type": "string", "format": "uri" } } } } } } } }
+      "post": {
+        "summary": "Quét danh sách URL profile LinkedIn",
+        "operationId": "startScan",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScanRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Đã tạo job",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "jobId": {
+                      "type": "string"
+                    },
+                    "queued": {
+                      "type": "integer"
+                    },
+                    "statusUrl": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "csvUrl": {
+                      "type": "string",
+                      "format": "uri"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     },
     "/v1/scans/{id}": {
-      "get": { "summary": "Đọc trạng thái và kết quả từng profile", "operationId": "getScan", "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }], "responses": { "200": { "description": "Job và kết quả profile", "content": { "application/json": { "schema": { "type": "object", "properties": { "id": { "type": "string" }, "status": { "type": "string" }, "results": { "type": "array", "items": { "type": "object" } } } } } } } } }
+      "get": {
+        "summary": "Đọc trạng thái và kết quả từng profile",
+        "operationId": "getScan",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Job và kết quả profile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "results": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "active": {
+                      "type": "boolean"
+                    },
+                    "progress": {
+                      "type": "object",
+                      "properties": {
+                        "total": {
+                          "type": "integer"
+                        },
+                        "completed": {
+                          "type": "integer"
+                        },
+                        "succeeded": {
+                          "type": "integer"
+                        },
+                        "failed": {
+                          "type": "integer"
+                        },
+                        "queued": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     },
     "/v1/scans/{id}/csv": {
-      "get": { "summary": "Tải CSV kết quả quét", "operationId": "downloadScanCsv", "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }], "responses": { "200": { "description": "CSV", "content": { "text/csv": { "schema": { "type": "string" } } } } } }
+      "get": {
+        "summary": "Tải CSV kết quả quét",
+        "operationId": "downloadScanCsv",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "CSV",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/status": {
+      "get": {
+        "summary": "Trạng thái Hub, worker và hàng chờ",
+        "operationId": "getHubStatus",
+        "responses": {
+          "200": {
+            "description": "Trạng thái hiện tại",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "idle",
+                        "busy",
+                        "waiting_for_worker",
+                        "paused",
+                        "degraded"
+                      ]
+                    },
+                    "workerOnline": {
+                      "type": "boolean"
+                    },
+                    "storageHealthy": {
+                      "type": "boolean"
+                    },
+                    "paused": {
+                      "type": "boolean"
+                    },
+                    "queue": {
+                      "type": "object"
+                    },
+                    "currentSearch": {
+                      "type": "object",
+                      "nullable": true
+                    },
+                    "checkedAt": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   }
 }
