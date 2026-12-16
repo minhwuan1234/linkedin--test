@@ -30,6 +30,8 @@ curl -X POST 'https://linkedin-test-production-8d047489.up.railway.app/v1/search
 
 API trả `202` với `id`, `queuePosition` và `statusUrl`. Nhiều keyword được xếp hàng theo thứ tự gửi; worker xử lý xong lượt hiện tại (tìm công ty, Apollo và quét profile) mới nhận lượt tiếp theo. Gọi `GET statusUrl` với cùng header cho đến khi `active: false`; khi đang chờ, phản hồi có `phase: "queued"` và `queuePosition`. Kết quả gồm danh sách company, người liên hệ, `scanBatch` và dữ liệu quét của từng profile. `GET /v1/searches` liệt kê các lượt tìm.
 
+Tool tích hợp có thể gọi `GET /v1/status` để xem Hub đang `idle`, `busy`, `waiting_for_worker`, `paused` hay `degraded`, cùng trạng thái worker, số lượt tìm và profile đang chờ. `GET /v1/searches/:id` có `stage` thể hiện bước hiện tại (`queued`, `searching_companies`, `finding_contacts`, `scanning_profiles`, `completed`, `completed_with_errors`, `failed`) và `progress` với số công ty, contact và profile đã xử lý. `GET /v1/scans/:id` có `active` và `progress` cho job quét trực tiếp. Tool nên dùng `active` để biết khi nào dừng polling và `stage` để hiển thị bước đang chạy. Các endpoint này yêu cầu header `x-api-key`.
+
 Tool đã có URL `/in/...` có thể gọi `POST /v1/scans` với `{ "profiles": ["https://www.linkedin.com/in/example/"], "label": "batch name" }`, rồi đọc `statusUrl` hoặc tải `csvUrl` trong phản hồi. `callbackUrl` và `callbackEach` là tùy chọn nếu tool muốn Hub POST kết quả về endpoint của mình. Các URL trùng trong cùng job được bỏ qua. Company URL `/company/...` không hợp lệ cho endpoint quét profile.
 
 Worker trên Mac phải online để tìm LinkedIn và quét profile. Kết quả mới trong Postgres vẫn còn sau khi app Railway deploy hoặc restart.
