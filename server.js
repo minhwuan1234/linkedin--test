@@ -118,6 +118,13 @@ function companyUrls(request) {
   return [...new Set(request.companies.flatMap(company =>
     [company.url, ...(company.suggestedCompanies || []).map(suggestion => suggestion.url)]))];
 }
+function apolloErrorMessage(error) {
+  const message = String(error?.message || '');
+  if (/HTTP (401|403)/.test(message)) return 'Apollo từ chối API key hoặc quyền truy cập. Hãy kiểm tra cấu hình Railway.';
+  if (/HTTP 429/.test(message)) return 'Apollo đang giới hạn số lượt tra cứu. Hãy thử lại sau.';
+  if (/timeout|timed out|abort/i.test(message)) return 'Apollo phản hồi quá lâu. Hãy thử lại sau.';
+  return 'Không tra được người liên hệ qua Apollo. Hãy thử lại sau.';
+}
 async function runContactBatch(request, urls, apolloKey) {
   for (const url of urls) {
     const target = contactTargets(request, url)[0];
@@ -129,7 +136,8 @@ async function runContactBatch(request, urls, apolloKey) {
       const contact = await findPrimaryContact(target, apolloKey);
       setCompanyContact(request, url, contact ? { status: 'found', ...contact } : { status: 'none' });
     } catch (error) {
-      setCompanyContact(request, url, { status: 'error', error: error.message.slice(0, 200) });
+      log('Lỗi Apollo:', error.message);
+      setCompanyContact(request, url, { status: 'error', error: apolloErrorMessage(error) });
       if (/HTTP (401|403)/.test(error.message)) {
         request.contactBatch = { ...request.contactBatch, status: 'error', error: 'Apollo từ chối API key hoặc quyền truy cập endpoint' };
         save();
@@ -375,7 +383,8 @@ const server = http.createServer(async (req, res) => {
           else {
             request.contactBatch = { status: 'running', total: urls.length, completed: 0 };
             void runContactBatch(request, urls, APOLLO_API_KEY).catch(error => {
-              request.contactBatch = { ...request.contactBatch, status: 'error', error: error.message.slice(0, 200) }; save();
+              log('Lỗi Apollo:', error.message);
+              request.contactBatch = { ...request.contactBatch, status: 'error', error: apolloErrorMessage(error) }; save();
             });
           }
         }
