@@ -86,13 +86,6 @@ a:focus-visible,input:focus-visible,summary:focus-visible,button:focus-visible{o
 .history-more{min-height:38px;margin:10px 4px 0;border:1px solid var(--border-strong);border-radius:8px;background:var(--panel);color:var(--text);font:inherit;font-size:12px;cursor:pointer}
 .history-more[hidden],.sidebar-backdrop[hidden]{display:none}
 .history-error{padding:10px;color:var(--red);font-size:12px}
-.history-auth{padding:10px;color:var(--muted);font-size:12px;line-height:1.5}
-.history-auth[hidden]{display:none}
-.history-auth p{margin:0 0 12px}
-.history-auth form{position:static;margin:0;padding:0;border:0;background:transparent}
-.history-auth input{min-height:40px;padding:8px 10px;font-size:13px}
-.history-auth button{width:100%;min-height:38px;margin-top:8px;border:1px solid var(--border-strong);border-radius:8px;background:var(--panel-raised);color:var(--text);font:inherit;font-size:12px;cursor:pointer}
-.history-auth .history-error{padding:8px 0 0}
 .sidebar-backdrop{display:none}
 form{position:sticky;bottom:0;margin-top:auto;padding:16px 0 24px;background:var(--bg)}
 body.started #form{border-top:1px solid var(--border)}
@@ -109,11 +102,6 @@ input:disabled{opacity:.65}
   <div class="sidebar-head"><span>F.Scout</span><button id="sidebar-close" class="sidebar-close" type="button" aria-label="Đóng lịch sử">×</button></div>
   <button id="new-search" class="new-search" type="button">＋ Tìm kiếm mới</button>
   <div class="sidebar-label">Lịch sử</div>
-  <div id="history-auth" class="history-auth" hidden>
-    <p>Nhập API key của F.Scout để xem lịch sử đã lưu.</p>
-    <form id="history-login"><input id="history-key" type="password" aria-label="F.Scout API key" autocomplete="off" required><button type="submit">Mở lịch sử</button></form>
-    <div id="history-auth-error" class="history-error" role="alert"></div>
-  </div>
   <div id="history-list" class="history-list" aria-live="polite"></div>
   <button id="history-more" class="history-more" type="button" hidden>Tải thêm</button>
 </aside>
@@ -144,8 +132,6 @@ const metrics=document.querySelector('#metrics');
 const historySidebar=document.querySelector('#history-sidebar');
 const historyList=document.querySelector('#history-list');
 const historyMore=document.querySelector('#history-more');
-const historyAuth=document.querySelector('#history-auth');
-const historyAuthError=document.querySelector('#history-auth-error');
 const sidebarToggle=document.querySelector('#sidebar-toggle');
 const sidebarBackdrop=document.querySelector('#sidebar-backdrop');
 let timer,searchId,lastRendered='';
@@ -190,13 +176,7 @@ async function loadHistory(reset=false){
   try{
     const response=await fetch(`/api/history?offset=${offset}&limit=20`);
     const data=await response.json();
-    if(response.status===401){
-      historyAuth.hidden=false;historyItems=[];historyNextOffset=null;
-      historyList.replaceChildren();historyMore.hidden=true;
-      return;
-    }
     if(!response.ok)throw Error(data.error||'Không tải được lịch sử');
-    historyAuth.hidden=true;historyAuthError.textContent='';
     historyItems=reset?data.items:[...historyItems,...data.items];
     historyNextOffset=data.nextOffset;
     renderHistory();
@@ -204,19 +184,6 @@ async function loadHistory(reset=false){
     if(!historyItems.length)historyList.replaceChildren(el('div','history-error',error.message));
   }
 }
-document.querySelector('#history-login').addEventListener('submit',async event=>{
-  event.preventDefault();
-  const key=document.querySelector('#history-key');
-  historyAuthError.textContent='';
-  try{
-    const response=await fetch('/api/history/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({key:key.value})});
-    const data=await response.json();
-    if(!response.ok)throw Error(data.error||'Không đăng nhập được');
-    key.value='';historyAuth.hidden=true;
-    await loadHistory(true);
-    if(searchId){const active=await poll();if(active&&!timer)timer=setInterval(poll,1200)}
-  }catch(error){historyAuthError.textContent=error.message}
-});
 sidebarToggle.addEventListener('click',()=>{
   const open=!historySidebar.classList.contains('open');
   historySidebar.classList.toggle('open',open);
@@ -363,7 +330,6 @@ form.addEventListener('submit',async event=>{
     const response=await fetch('/api/search',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({keyword})});
     const data=await response.json();
     if(!response.ok)throw Error(data.error||'Không tìm được kết quả');
-    sessionStorage.setItem('fscout:view:'+data.id,data.viewToken);
     input.value='';
     await openSearch(data.id);
   }catch(error){status.textContent=error.message;queueNotice.hidden=true;input.disabled=false}
@@ -383,8 +349,7 @@ async function poll(){
   const id=searchId;
   if(!id)return false;
   try{
-    const viewToken=sessionStorage.getItem('fscout:view:'+id);
-    const response=await fetch('/api/status?id='+encodeURIComponent(id),{headers:viewToken?{'x-search-token':viewToken}:{}});
+    const response=await fetch('/api/status?id='+encodeURIComponent(id));
     const data=await response.json();
     if(searchId!==id)return false;
     if(!response.ok)throw Error(data.error||'Mất kết nối');
