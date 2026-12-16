@@ -83,7 +83,7 @@ input:disabled{opacity:.65}
 <body>
 <main>
   <section id="intro" aria-labelledby="intro-title">
-    <h1 id="intro-title">Tìm công ty và quét hồ sơ CEO.</h1>
+    <h1 id="intro-title">Tìm công ty và quét hồ sơ người liên hệ.</h1>
   </section>
   <div id="conversation">
     <section class="overview" aria-label="Tiến độ tìm kiếm">
@@ -119,8 +119,8 @@ function link(url,label,className){
 function badge(label,tone){return el('span','badge badge--'+tone,label)}
 function contactStatus(contact){
   if(!contact)return ['Chờ Apollo','info'];
-  if(contact.status==='pending')return ['Đang tìm CEO','pending'];
-  if(contact.status==='none')return ['Không có CEO','info'];
+  if(contact.status==='pending')return ['Đang tìm liên hệ','pending'];
+  if(contact.status==='none')return ['Không có liên hệ','info'];
   if(contact.status==='error')return ['Lỗi Apollo','error'];
   if(contact.scan?.status==='done')return ['Đã quét','done'];
   if(contact.scan?.status==='error')return ['Quét lỗi','error'];
@@ -137,12 +137,12 @@ function renderContact(company){
   const node=el('div','contact');
   const top=el('div','contact-top');
   const identity=el('div','contact-identity');
-  identity.append(el('span','contact-label','CEO · Apollo'));
+  identity.append(el('span','contact-label',contact?.selection==='fallback'?'Liên hệ khác · Apollo':'CEO · Apollo'));
   if(contact?.status==='found'){
     identity.append(link(contact.url,contact.name||contact.url,'person-name'));
     if(contact.title)identity.append(el('span','person-title',contact.title));
     identity.append(el('span','person-url',contact.url));
-  }else identity.append(el('span','person-name',contact?.status==='none'?'Chưa tìm thấy CEO':contact?.status==='error'?'Không tìm được CEO':'Đang xử lý'));
+  }else identity.append(el('span','person-name',contact?.status==='none'?'Chưa tìm thấy người liên hệ':contact?.status==='error'?'Không tìm được người liên hệ':'Đang xử lý'));
   const [label,tone]=contactStatus(contact);
   top.append(identity,badge(label,tone));node.append(top);
   if(contact?.status==='error')node.append(el('p','contact-message contact-message--error',contact.error||'Apollo không trả kết quả.'));
@@ -221,7 +221,7 @@ function render(data){
   for(const company of companies)for(const item of [company,...(company.suggestedCompanies||[])])unique.set(item.url,item);
   const contacts=[...unique.values()].map(item=>item.contact).filter(contact=>contact?.status==='found');
   const scanned=new Set(contacts.filter(contact=>contact.scan?.status==='done').map(contact=>contact.url));
-  const counts=[['Công ty',unique.size],['CEO tìm được',new Set(contacts.map(contact=>contact.url)).size],['Profile đã quét',scanned.size]];
+  const counts=[['Công ty',unique.size],['Liên hệ tìm được',new Set(contacts.map(contact=>contact.url)).size],['Profile đã quét',scanned.size]];
   metrics.replaceChildren(...counts.map(([label,value])=>{
     const node=el('div','metric');
     node.append(el('strong','metric-value',value),el('span','metric-label',label));
