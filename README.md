@@ -11,7 +11,7 @@ Deploy từ thư mục gốc với `npm start`. Đặt `API_KEY`, `WORKER_KEY`, 
 
 Postgres tạo bốn bảng:
 
-- `fscout_searches`: keyword, thời điểm, trạng thái, tiến độ Apollo/scan, công ty nguồn và công ty gợi ý, CEO tìm được.
+- `fscout_searches`: keyword, thời điểm, trạng thái, tiến độ Apollo/scan, công ty nguồn và công ty gợi ý, người liên hệ tìm được.
 - `fscout_company_searches`: kết quả tìm LinkedIn Companies và các URL trong **People also viewed**.
 - `fscout_scan_jobs`: URL profile, trạng thái từng item, tên, headline, connections, About, Experience, lỗi, callback và thời điểm xử lý.
 - `fscout_app_state`: trạng thái tạm dừng và thông tin worker.
@@ -28,7 +28,7 @@ curl -X POST 'https://linkedin-test-production-8d047489.up.railway.app/v1/search
   -d '{"keyword":"animation"}'
 ```
 
-API trả `202` với `id`, `queuePosition` và `statusUrl`. Nhiều keyword được xếp hàng theo thứ tự gửi; worker xử lý xong lượt hiện tại (tìm công ty, Apollo và quét profile) mới nhận lượt tiếp theo. Gọi `GET statusUrl` với cùng header cho đến khi `active: false`; khi đang chờ, phản hồi có `phase: "queued"` và `queuePosition`. Kết quả gồm danh sách company, CEO, `scanBatch` và dữ liệu quét của từng profile. `GET /v1/searches` liệt kê các lượt tìm.
+API trả `202` với `id`, `queuePosition` và `statusUrl`. Nhiều keyword được xếp hàng theo thứ tự gửi; worker xử lý xong lượt hiện tại (tìm công ty, Apollo và quét profile) mới nhận lượt tiếp theo. Gọi `GET statusUrl` với cùng header cho đến khi `active: false`; khi đang chờ, phản hồi có `phase: "queued"` và `queuePosition`. Kết quả gồm danh sách company, người liên hệ, `scanBatch` và dữ liệu quét của từng profile. `GET /v1/searches` liệt kê các lượt tìm.
 
 Tool đã có URL `/in/...` có thể gọi `POST /v1/scans` với `{ "profiles": ["https://www.linkedin.com/in/example/"], "label": "batch name" }`, rồi đọc `statusUrl` hoặc tải `csvUrl` trong phản hồi. `callbackUrl` và `callbackEach` là tùy chọn nếu tool muốn Hub POST kết quả về endpoint của mình. Các URL trùng trong cùng job được bỏ qua. Company URL `/company/...` không hợp lệ cho endpoint quét profile.
 
@@ -43,15 +43,15 @@ API mới (cần header `x-api-key`):
 - `GET /company-searches` liệt kê các lượt tìm.
 - `GET /company-searches/:id` lấy keyword và danh sách company của một lượt.
 
-Company URL không được đưa vào `/scan`. Chỉ URL profile `/in/...` của CEO được đưa vào hàng đợi quét.
+Company URL không được đưa vào `/scan`. Chỉ URL profile `/in/...` của người liên hệ được đưa vào hàng đợi quét.
 
-## Tìm CEO qua Apollo
+## Tìm người liên hệ qua Apollo
 
-Đặt `APOLLO_API_KEY` trong **Variables** của service Railway `linkedin--test` ở môi trường `production`. Không ghi key vào Git hoặc UI. Sau một lần submit keyword, worker Mac tìm Companies và `People also viewed`; Hub tự tra Apollo cho **tất cả công ty không trùng URL** rồi hiển thị tối đa **một CEO** với LinkedIn profile URL dạng `/in/...` cho mỗi công ty. Hub tự tạo một job quét cho các CEO tìm được, bỏ URL trùng. Worker Mac dùng phiên LinkedIn local để mở từng profile, lấy tên, headline, connections, about và experience rồi gửi về Hub. UI hiển thị tiến độ và kết quả quét trong cùng lượt tìm kiếm.
+Đặt `APOLLO_API_KEY` trong **Variables** của service Railway `linkedin--test` ở môi trường `production`. Không ghi key vào Git hoặc UI. Sau một lần submit keyword, worker Mac tìm Companies và `People also viewed`; Hub tự tra Apollo cho **tất cả công ty không trùng URL**. Mỗi công ty nhận tối đa **một người liên hệ**: ưu tiên CEO; nếu không tìm được CEO có LinkedIn URL hợp lệ thì lấy người đầu tiên có profile hợp lệ trong trang kết quả Apollo đầu tiên. Hub tự tạo một job quét cho các profile tìm được, bỏ URL trùng. Worker Mac dùng phiên LinkedIn local để mở từng profile, lấy tên, headline, connections, about và experience rồi gửi về Hub. UI hiển thị tiến độ và kết quả quét trong cùng lượt tìm kiếm.
 
 Tạo key trong Apollo tại **Settings → Integrations → API Keys → Create new key**. Chọn key loại **Private** và cấp quyền cho `organizations/enrich`, `mixed_people/api_search`, và `people/show`. Xem hướng dẫn: https://knowledge.apollo.io/hc/en-us/articles/4416173158541-Automate-Your-GTM-with-Apollo-API
 
-Apollo tính 1 credit cho company enrichment và 1 credit cho get complete person info; people search không tốn credit. Lượt tìm có thể dùng tối đa khoảng 2 credits cho mỗi công ty không trùng URL. Hub xử lý tuần tự và lưu kết quả dưới công ty nguồn. `GET /api/status?id=...` trả tiến độ `contactBatch` và CEO của từng công ty. Nếu thiếu `APOLLO_API_KEY`, Hub vẫn trả kết quả Companies kèm lỗi cấu hình Apollo.
+Apollo có thể tính credit cho các lượt lấy thông tin công ty và từng người. Khi chưa có CEO hoặc profile hợp lệ, Hub có thể thử nhiều người trong trang kết quả đầu tiên nên chi phí tùy số người được kiểm tra. Hub xử lý tuần tự và lưu kết quả dưới công ty nguồn. `GET /api/status?id=...` trả tiến độ `contactBatch` và người liên hệ của từng công ty. Nếu thiếu `APOLLO_API_KEY`, Hub vẫn trả kết quả Companies kèm lỗi cấu hình Apollo.
 
 ## Tìm Companies trên Mac
 
