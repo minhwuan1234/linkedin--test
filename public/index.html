@@ -9,8 +9,12 @@
 *{box-sizing:border-box}
 body{margin:0;min-height:100dvh;background:var(--bg)}
 main{width:min(960px,calc(100% - 40px));min-height:100dvh;margin:auto;display:flex;flex-direction:column}
-body:not(.started) main{justify-content:center}
+body:not(.started) main{justify-content:center;align-items:center;gap:24px}
 body:not(.started) #conversation{display:none}
+#intro{display:none}
+body:not(.started) #intro{display:block;width:min(760px,100%);text-align:center}
+#intro h1{margin:0;font-size:clamp(28px,4vw,38px);font-weight:400;line-height:1.18;letter-spacing:-.025em}
+body:not(.started) form{position:static;width:min(760px,100%);margin:0;padding:0}
 #conversation{flex:1;padding:48px 0 32px}
 .overview,.company,.empty{border:1px solid var(--border);border-radius:12px;background:var(--panel)}
 .overview{padding:24px}
@@ -76,6 +80,9 @@ input:disabled{opacity:.65}
 </head>
 <body>
 <main>
+  <section id="intro" aria-labelledby="intro-title">
+    <h1 id="intro-title">Tìm công ty và quét hồ sơ CEO.</h1>
+  </section>
   <div id="conversation">
     <section class="overview" aria-label="Tiến độ tìm kiếm">
       <p class="eyebrow">F.Scout · LinkedIn</p>
