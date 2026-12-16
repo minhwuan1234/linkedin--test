@@ -279,8 +279,8 @@ function finishIfDone(job) {
   sendEmail(job);
 }
 
-const send = (res, code, obj, extraHeaders = {}) => {
-  res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store', 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type,x-api-key,x-worker-key,x-search-token', 'access-control-allow-methods': 'GET,POST,DELETE,OPTIONS', ...extraHeaders });
+const send = (res, code, obj) => {
+  res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store', 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type,x-api-key,x-worker-key', 'access-control-allow-methods': 'GET,POST,DELETE,OPTIONS' });
   res.end(code === 204 ? '' : JSON.stringify(obj));
 };
 const readBody = req => new Promise((ok, bad) => {
@@ -288,17 +288,6 @@ const readBody = req => new Promise((ok, bad) => {
   req.on('end', () => { try { ok(b ? JSON.parse(b) : {}); } catch { bad(new Error('JSON không hợp lệ')); } });
 });
 const eq = (a, b) => !!a && !!b && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
-const tokenHash = token => crypto.createHash('sha256').update(token).digest('hex');
-function historySession(req) {
-  const cookie = String(req.headers.cookie || '').split(';').map(part => part.trim()).find(part => part.startsWith('fscout_history='))?.slice('fscout_history='.length);
-  if (!cookie || !API_KEY) return false;
-  const match = cookie.match(/^(\d{13})\.([a-f0-9]{32})\.([a-f0-9]{64})$/);
-  if (!match || Number(match[1]) < Date.now()) return false;
-  const payload = `${match[1]}.${match[2]}`;
-  const signature = crypto.createHmac('sha256', API_KEY).update(payload).digest('hex');
-  return eq(match[3], signature);
-}
-const historyAuthorized = req => historySession(req) || eq(req.headers['x-api-key'], API_KEY);
 const ui = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8');
 const openApi = JSON.parse(fs.readFileSync(path.join(__dirname, 'openapi.json'), 'utf8'));
 const sendHtml = (res, html) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); res.end(html); };
@@ -314,28 +303,14 @@ const server = http.createServer(async (req, res) => {
     if (p === '/health') return send(res, 200, { ok: !storageError, service: 'fscout-hub', storage: store.kind, storageHealthy: !storageError, paused: state.paused, pauseReason: state.pauseReason, workerOnline: Date.now() - (w.heartbeat || 0) < 60000, queued: state.jobs.reduce((n, j) => n + j.items.filter(i => i.status === 'queued').length, 0) });
     if (req.method === 'POST' && p === '/api/search') {
       const queued = queueSearch(await readBody(req));
-      if (queued.error) return send(res, queued.code, { error: queued.error });
-      const viewToken = crypto.randomBytes(32).toString('hex');
-      queued.request.viewTokenHash = tokenHash(viewToken); save();
-      return send(res, 202, { id: queued.request.id, viewToken, queuePosition: searchView(queued.request).queuePosition });
+      return queued.error ? send(res, queued.code, { error: queued.error }) : send(res, 202, { id: queued.request.id, queuePosition: searchView(queued.request).queuePosition });
     }
     if (req.method === 'GET' && p === '/api/status') {
       const request = state.searchRequests.find(x => x.id === u.searchParams.get('id'));
       if (!request) return send(res, 404, { error: 'Không thấy lượt tìm kiếm' });
-      const viewToken = req.headers['x-search-token'];
-      if (!historyAuthorized(req) && !(typeof viewToken === 'string' && viewToken.length === 64 && eq(tokenHash(viewToken), request.viewTokenHash)))
-        return send(res, 401, { error: 'Cần đăng nhập lịch sử để xem lượt tìm này' });
       return send(res, 200, searchView(request));
     }
-    if (req.method === 'POST' && p === '/api/history/login') {
-      const body = await readBody(req);
-      if (!eq(body.key, API_KEY)) return send(res, 401, { error: 'API key không đúng' });
-      const payload = `${Date.now() + 12 * 60 * 60 * 1000}.${crypto.randomBytes(16).toString('hex')}`;
-      const signature = crypto.createHmac('sha256', API_KEY).update(payload).digest('hex');
-      return send(res, 200, { ok: true }, { 'set-cookie': `fscout_history=${payload}.${signature}; HttpOnly; Secure; SameSite=Strict; Path=/api; Max-Age=43200` });
-    }
     if (req.method === 'GET' && p === '/api/history') {
-      if (!historyAuthorized(req)) return send(res, 401, { error: 'Cần đăng nhập để xem lịch sử' });
       const offset = Math.max(0, Number.parseInt(u.searchParams.get('offset') || '0', 10) || 0);
       const limit = Math.min(50, Math.max(1, Number.parseInt(u.searchParams.get('limit') || '20', 10) || 20));
       const items = state.searchRequests.slice(offset, offset + limit).map(historyEntry);
