@@ -28,13 +28,13 @@ curl -X POST 'https://linkedin-test-production-8d047489.up.railway.app/v1/search
   -d '{"keyword":"animation"}'
 ```
 
-API trả `202` với `id` và `statusUrl`. Gọi `GET statusUrl` với cùng header cho đến khi `active: false`; kết quả gồm danh sách company, CEO, `scanBatch` và dữ liệu quét của từng profile. `GET /v1/searches` liệt kê các lượt tìm.
+API trả `202` với `id`, `queuePosition` và `statusUrl`. Nhiều keyword được xếp hàng theo thứ tự gửi; worker xử lý xong lượt hiện tại (tìm công ty, Apollo và quét profile) mới nhận lượt tiếp theo. Gọi `GET statusUrl` với cùng header cho đến khi `active: false`; khi đang chờ, phản hồi có `phase: "queued"` và `queuePosition`. Kết quả gồm danh sách company, CEO, `scanBatch` và dữ liệu quét của từng profile. `GET /v1/searches` liệt kê các lượt tìm.
 
 Tool đã có URL `/in/...` có thể gọi `POST /v1/scans` với `{ "profiles": ["https://www.linkedin.com/in/example/"], "label": "batch name" }`, rồi đọc `statusUrl` hoặc tải `csvUrl` trong phản hồi. `callbackUrl` và `callbackEach` là tùy chọn nếu tool muốn Hub POST kết quả về endpoint của mình. Các URL trùng trong cùng job được bỏ qua. Company URL `/company/...` không hợp lệ cho endpoint quét profile.
 
 Worker trên Mac phải online để tìm LinkedIn và quét profile. Kết quả mới trong Postgres vẫn còn sau khi app Railway deploy hoặc restart.
 
-Mở URL Railway ở `/` để dùng UI một ô keyword. Khi submit, Hub tạo yêu cầu tìm kiếm. Worker trên Mac lấy yêu cầu bằng `WORKER_KEY`, dùng Chromium với phiên LinkedIn local rồi gửi kết quả về Hub. UI tự cập nhật khi xong.
+Mở URL Railway ở `/` để dùng UI một ô keyword. Khi submit, Hub tạo yêu cầu tìm kiếm. Nếu đang có lượt khác, UI báo vị trí trong hàng chờ. Worker trên Mac lấy yêu cầu bằng `WORKER_KEY`, dùng Chromium với phiên LinkedIn local rồi gửi kết quả về Hub. UI tự cập nhật khi xong.
 Worker chỉ đọc trang kết quả Companies đầu tiên, sau đó mở tuần tự từng trang company tìm thấy. Trên mỗi trang, worker lấy tên, URL và các company URL trong mục **People also viewed** rồi gửi kết quả về Hub. Các công ty được gợi ý chỉ được lưu kèm công ty nguồn, không tự động mở tiếp.
 
 API mới (cần header `x-api-key`):
