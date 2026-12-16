@@ -39,6 +39,7 @@ Worker trên Mac phải online để tìm LinkedIn và quét profile. Kết qu�
 Mở URL Railway ở `/` để dùng UI một ô keyword. Khi submit, Hub tạo yêu cầu tìm kiếm. Nếu đang có lượt khác, UI báo vị trí trong hàng chờ. Worker trên Mac lấy yêu cầu bằng `WORKER_KEY`, dùng Chromium với phiên LinkedIn local rồi gửi kết quả về Hub. UI tự cập nhật khi xong.
 Sidebar bên trái hiển thị lịch sử các lượt tìm kiếm đã được lưu từ khi bật database: keyword, thời gian, tên công ty, số profile đã quét và tên/headline của profile. Chọn một lượt để mở lại đầy đủ kết quả công ty và dữ liệu profile (About, Experience, v.v.). Trên mobile, dùng nút **Lịch sử** để mở sidebar. `GET /api/history?offset=0&limit=20` cung cấp danh sách tóm tắt; `GET /api/status?id=...` cung cấp chi tiết. Theo lựa chọn của chủ dự án, History và chi tiết trên UI công khai cho bất kỳ ai có URL Railway; các endpoint `/v1/*` vẫn yêu cầu `x-api-key`.
 Worker chỉ đọc trang kết quả Companies đầu tiên, sau đó mở tuần tự từng trang company tìm thấy. Trên mỗi trang, worker lấy tên, URL và các company URL trong mục **People also viewed** rồi gửi kết quả về Hub. Các công ty được gợi ý chỉ được lưu kèm công ty nguồn, không tự động mở tiếp.
+Trong UI kết quả, công ty từ trang tìm kiếm và công ty từ **People also viewed** đều được trình bày thành các thẻ ngang hàng, mỗi URL công ty chỉ xuất hiện một lần. Dữ liệu gốc trong API vẫn giữ quan hệ gợi ý để các tool tích hợp có thể dùng khi cần.
 
 API mới (cần header `x-api-key`):
 
