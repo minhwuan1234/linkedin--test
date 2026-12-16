@@ -3,7 +3,7 @@
   "info": {
     "title": "F.Scout Hub API",
     "version": "1.0.0",
-    "description": "Tìm LinkedIn Companies, tra CEO qua Apollo và quét profile bằng worker trên Mac. Gọi API từ server của tool tích hợp; giữ x-api-key ở phía server."
+    "description": "Tìm LinkedIn Companies, ưu tiên CEO hoặc người liên hệ đầu tiên qua Apollo rồi quét profile bằng worker trên Mac. Gọi API từ server của tool tích hợp; giữ x-api-key ở phía server."
   },
   "servers": [{ "url": "https://linkedin-test-production-8d047489.up.railway.app" }],
   "security": [{ "ApiKey": [] }],
@@ -23,7 +23,7 @@
   "paths": {
     "/v1/searches": {
       "post": {
-        "summary": "Bắt đầu tìm công ty, CEO và quét profile",
+        "summary": "Bắt đầu tìm công ty, người liên hệ và quét profile",
         "operationId": "startSearch",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SearchRequest" } } } },
         "responses": { "202": { "description": "Đã thêm vào hàng chờ", "content": { "application/json": { "schema": { "type": "object", "properties": { "id": { "type": "string" }, "queuePosition": { "type": "integer", "minimum": 1 }, "statusUrl": { "type": "string", "format": "uri" } } } } } }, "400": { "description": "Keyword không hợp lệ" } }
@@ -31,7 +31,7 @@
       "get": { "summary": "Liệt kê lượt tìm", "operationId": "listSearches", "responses": { "200": { "description": "Danh sách lượt tìm", "content": { "application/json": { "schema": { "type": "array", "items": { "type": "object" } } } } } } }
     },
     "/v1/searches/{id}": {
-      "get": { "summary": "Đọc tiến độ và kết quả công ty, CEO, profile", "operationId": "getSearch", "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }], "responses": { "200": { "description": "Kết quả, active=true khi còn xử lý", "content": { "application/json": { "schema": { "type": "object", "properties": { "id": { "type": "string" }, "keyword": { "type": "string" }, "phase": { "type": "string", "enum": ["queued", "running", "done", "error"] }, "queuePosition": { "type": "integer", "nullable": true, "minimum": 1 }, "active": { "type": "boolean" }, "workerOnline": { "type": "boolean" }, "contactBatch": { "type": "object", "nullable": true }, "scanBatch": { "type": "object", "nullable": true }, "companies": { "type": "array", "items": { "type": "object" } } } } } } }, "404": { "description": "Không thấy lượt tìm" } } }
+      "get": { "summary": "Đọc tiến độ và kết quả công ty, người liên hệ, profile", "operationId": "getSearch", "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }], "responses": { "200": { "description": "Kết quả, active=true khi còn xử lý", "content": { "application/json": { "schema": { "type": "object", "properties": { "id": { "type": "string" }, "keyword": { "type": "string" }, "phase": { "type": "string", "enum": ["queued", "running", "done", "error"] }, "queuePosition": { "type": "integer", "nullable": true, "minimum": 1 }, "active": { "type": "boolean" }, "workerOnline": { "type": "boolean" }, "contactBatch": { "type": "object", "nullable": true }, "scanBatch": { "type": "object", "nullable": true }, "companies": { "type": "array", "items": { "type": "object" } } } } } } }, "404": { "description": "Không thấy lượt tìm" } } }
     },
     "/v1/scans": {
       "post": { "summary": "Quét danh sách URL profile LinkedIn", "operationId": "startScan", "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ScanRequest" } } } }, "responses": { "202": { "description": "Đã tạo job", "content": { "application/json": { "schema": { "type": "object", "properties": { "jobId": { "type": "string" }, "queued": { "type": "integer" }, "statusUrl": { "type": "string", "format": "uri" }, "csvUrl": { "type": "string", "format": "uri" } } } } } } } }
