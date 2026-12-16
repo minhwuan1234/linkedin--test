@@ -153,6 +153,35 @@ function scanState(request) {
     suggestedCompanies: (company.suggestedCompanies || []).map(decorate) });
   return { job, companies: request.companies.map(decorate) };
 }
+function searchView(request) {
+  const workerOnline = Date.now() - (state.worker?.heartbeat || 0) < 15000;
+  const scan = scanState(request);
+  const scanDone = scan?.job.items.filter(item => ['done', 'error'].includes(item.status)).length || 0;
+  const scanSuccess = scan?.job.items.filter(item => item.status === 'done').length || 0;
+  const companyTotal = request.contactBatch?.total || 0;
+  const status = request.status === 'queued'
+    ? workerOnline ? 'Đang chờ worker Mac nhận job…' : 'Worker Mac chưa kết nối. Hãy chạy npm run worker trên Mac.'
+    : request.status === 'running' ? 'Đang tìm trên LinkedIn…'
+    : request.status === 'error' ? request.error
+    : request.contactBatch?.status === 'running' ? `Đang tìm CEO qua Apollo… ${request.contactBatch.completed}/${request.contactBatch.total}`
+    : request.contactBatch?.status === 'error' ? `Tìm thấy ${request.companies.length} công ty · ${request.contactBatch.error}`
+    : scan && scan.job.status !== 'done' ? `Đã tra ${companyTotal} công ty · đang quét ${scanDone}/${scan.job.items.length} profile CEO trên Mac…`
+    : scan ? `Đã tra ${companyTotal} công ty · quét ${scanSuccess}/${scan.job.items.length} profile CEO thành công`
+    : `Đã tra ${companyTotal} công ty · không tìm thấy profile CEO để quét`;
+  return { id: request.id, keyword: request.keyword, createdAt: request.createdAt,
+    active: ['queued', 'running'].includes(request.status) || request.contactBatch?.status === 'running' || !!(scan && scan.job.status !== 'done'),
+    workerOnline, contactBatch: request.contactBatch || null,
+    scanBatch: scan ? { jobId: scan.job.id, status: scan.job.status, total: scan.job.items.length, completed: scanDone } : null,
+    status, companies: scan?.companies || request.companies };
+}
+function queueSearch(body) {
+  const keyword = typeof body.keyword === 'string' ? body.keyword.trim() : '';
+  if (!keyword || keyword.length > 200) return { error: 'Keyword phải dài từ 1 đến 200 ký tự', code: 400 };
+  if (state.searchRequests.some(x => x.status === 'queued' || x.status === 'running')) return { error: 'Đang có lượt tìm kiếm chạy', code: 409 };
+  const request = { id: 'search_' + Date.now().toString(36) + crypto.randomBytes(3).toString('hex'), keyword, status: 'queued', createdAt: Date.now(), companies: [], error: '' };
+  state.searchRequests.unshift(request); save();
+  return { request };
+}
 const csvCell = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
 const COLS = ['url', 'status', 'name', 'headline', 'connections', 'about', 'experience', 'error', 'meta'];
 const csvRow = i => { const r = i.result || {}; return [i.url, i.status, r.name, r.headline, r.connections, r.about,
@@ -212,6 +241,7 @@ const readBody = req => new Promise((ok, bad) => {
 });
 const eq = (a, b) => !!a && !!b && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const ui = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8');
+const openApi = JSON.parse(fs.readFileSync(path.join(__dirname, 'openapi.json'), 'utf8'));
 const sendHtml = (res, html) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); res.end(html); };
 
 http.createServer(async (req, res) => {
@@ -221,34 +251,16 @@ http.createServer(async (req, res) => {
     const p = u.pathname.replace(/\/+$/, '') || '/';
     const w = state.worker || {};
     if (req.method === 'GET' && p === '/') return sendHtml(res, ui);
+    if (req.method === 'GET' && p === '/openapi.json') return send(res, 200, openApi);
     if (p === '/health') return send(res, 200, { ok: true, service: 'fscout-hub', paused: state.paused, pauseReason: state.pauseReason, workerOnline: Date.now() - (w.heartbeat || 0) < 60000, queued: state.jobs.reduce((n, j) => n + j.items.filter(i => i.status === 'queued').length, 0) });
     if (req.method === 'POST' && p === '/api/search') {
-      const body = await readBody(req);
-      const keyword = typeof body.keyword === 'string' ? body.keyword.trim() : '';
-      if (!keyword || keyword.length > 200) return send(res, 400, { error: 'Keyword phải dài từ 1 đến 200 ký tự' });
-      if (state.searchRequests.some(x => x.status === 'queued' || x.status === 'running')) return send(res, 409, { error: 'Đang có lượt tìm kiếm chạy' });
-      const request = { id: 'search_' + Date.now().toString(36) + crypto.randomBytes(3).toString('hex'), keyword, status: 'queued', createdAt: Date.now(), companies: [], error: '' };
-      state.searchRequests.unshift(request); save();
-      return send(res, 202, { id: request.id });
+      const queued = queueSearch(await readBody(req));
+      return queued.error ? send(res, queued.code, { error: queued.error }) : send(res, 202, { id: queued.request.id });
     }
     if (req.method === 'GET' && p === '/api/status') {
       const request = state.searchRequests.find(x => x.id === u.searchParams.get('id'));
       if (!request) return send(res, 404, { error: 'Không thấy lượt tìm kiếm' });
-      const workerOnline = Date.now() - (state.worker?.heartbeat || 0) < 15000;
-      const scan = scanState(request);
-      const scanDone = scan?.job.items.filter(item => ['done', 'error'].includes(item.status)).length || 0;
-      const scanSuccess = scan?.job.items.filter(item => item.status === 'done').length || 0;
-      const companyTotal = request.contactBatch?.total || 0;
-      const status = request.status === 'queued'
-        ? workerOnline ? 'Đang chờ worker Mac nhận job…' : 'Worker Mac chưa kết nối. Hãy chạy npm run worker trên Mac.'
-        : request.status === 'running' ? 'Đang tìm trên LinkedIn…'
-        : request.status === 'error' ? request.error
-        : request.contactBatch?.status === 'running' ? `Đang tìm CEO qua Apollo… ${request.contactBatch.completed}/${request.contactBatch.total}`
-        : request.contactBatch?.status === 'error' ? `Tìm thấy ${request.companies.length} công ty · ${request.contactBatch.error}`
-        : scan && scan.job.status !== 'done' ? `Đã tra ${companyTotal} công ty · đang quét ${scanDone}/${scan.job.items.length} profile CEO trên Mac…`
-        : scan ? `Đã tra ${companyTotal} công ty · quét ${scanSuccess}/${scan.job.items.length} profile CEO thành công`
-        : `Đã tra ${companyTotal} công ty · không tìm thấy profile CEO để quét`;
-      return send(res, 200, { active: ['queued', 'running'].includes(request.status) || request.contactBatch?.status === 'running' || !!(scan && scan.job.status !== 'done'), workerOnline, contactBatch: request.contactBatch || null, scanBatch: scan ? { jobId: scan.job.id, status: scan.job.status, total: scan.job.items.length, completed: scanDone } : null, status, companies: scan?.companies || request.companies });
+      return send(res, 200, searchView(request));
     }
     // ---- worker (Mac) ----
     if (p.startsWith('/worker/')) {
@@ -320,6 +332,36 @@ http.createServer(async (req, res) => {
     // ---- app ngoài ----
     const key = req.headers['x-api-key'] || u.searchParams.get('key');
     if (!eq(key, API_KEY)) return send(res, 401, { error: 'Sai hoặc thiếu x-api-key' });
+    if (p.startsWith('/v1/') && !eq(req.headers['x-api-key'], API_KEY)) return send(res, 401, { error: 'Cần header x-api-key' });
+    if (req.method === 'POST' && p === '/v1/searches') {
+      const queued = queueSearch(await readBody(req));
+      return queued.error ? send(res, queued.code, { error: queued.error }) : send(res, 202, { id: queued.request.id, statusUrl: `${BASE}/v1/searches/${queued.request.id}` });
+    }
+    if (req.method === 'GET' && p === '/v1/searches')
+      return send(res, 200, state.searchRequests.map(request => ({ id: request.id, keyword: request.keyword, createdAt: request.createdAt, status: request.status, active: searchView(request).active, scanJobId: request.scanJobId || null })));
+    const searchMatch = p.match(/^\/v1\/searches\/(search_[a-z0-9]+)$/);
+    if (req.method === 'GET' && searchMatch) {
+      const request = state.searchRequests.find(item => item.id === searchMatch[1]);
+      return request ? send(res, 200, searchView(request)) : send(res, 404, { error: 'Không thấy lượt tìm kiếm' });
+    }
+    if (req.method === 'POST' && p === '/v1/scans') {
+      const body = await readBody(req);
+      const profiles = Array.isArray(body) ? body : body.profiles || body.urls || [];
+      const job = addJob({ profiles, label: body.label || '', callbackUrl: body.callbackUrl || '', callbackEach: !!body.callbackEach, source: 'api' });
+      return send(res, 202, { jobId: job.id, queued: job.items.length, statusUrl: `${BASE}/v1/scans/${job.id}`, csvUrl: `${BASE}/v1/scans/${job.id}/csv` });
+    }
+    const scanMatch = p.match(/^\/v1\/scans\/(job_[a-z0-9]+)$/);
+    if (req.method === 'GET' && scanMatch) {
+      const job = state.jobs.find(item => item.id === scanMatch[1]);
+      return job ? send(res, 200, { id: job.id, label: job.label, status: job.status, createdAt: job.createdAt, results: job.items.map(item => flat(job, item)) }) : send(res, 404, { error: 'Không thấy job' });
+    }
+    const scanCsvMatch = p.match(/^\/v1\/scans\/(job_[a-z0-9]+)\/csv$/);
+    if (req.method === 'GET' && scanCsvMatch) {
+      const job = state.jobs.find(item => item.id === scanCsvMatch[1]);
+      if (!job) return send(res, 404, { error: 'Không thấy job' });
+      res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="${job.id}.csv"`, 'x-job-status': job.status });
+      return res.end(toCsv(job));
+    }
     if (req.method === 'POST' && p === '/company-searches') {
       const search = addCompanySearch(await readBody(req));
       return send(res, 201, search);
