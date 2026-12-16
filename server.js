@@ -181,6 +181,21 @@ function searchView(request) {
   const scanDone = scan?.job.items.filter(item => ['done', 'error'].includes(item.status)).length || 0;
   const scanSuccess = scan?.job.items.filter(item => item.status === 'done').length || 0;
   const companyTotal = request.contactBatch?.total || 0;
+  const contactsFound = new Set(request.companies.flatMap(company =>
+    [company, ...(company.suggestedCompanies || [])]).filter(item => item.contact?.status === 'found').map(item => item.url)).size;
+  const stage = request.status === 'queued' ? 'queued'
+    : request.status === 'running' ? 'searching_companies'
+    : request.status === 'error' ? 'failed'
+    : request.contactBatch?.status === 'running' ? 'finding_contacts'
+    : scan && scan.job.status !== 'done' ? 'scanning_profiles'
+    : request.contactBatch?.status === 'error' ? 'failed'
+    : scan?.job.items.some(item => item.status === 'error') ? 'completed_with_errors'
+    : 'completed';
+  const active = ['queued', 'searching_companies', 'finding_contacts', 'scanning_profiles'].includes(stage);
+  const progress = { companiesFound: request.companies.length, companiesToCheck: companyTotal,
+    contactsChecked: request.contactBatch?.completed || 0, contactsFound,
+    profilesTotal: scan?.job.items.length || 0, profilesCompleted: scanDone,
+    profilesSucceeded: scanSuccess, profilesFailed: scanDone - scanSuccess };
   const status = request.status === 'queued'
     ? queuePosition > 1 ? `Đang chờ trong hàng đợi · vị trí ${queuePosition}`
       : workerOnline ? 'Đang chờ worker Mac nhận job…' : 'Worker Mac chưa kết nối. Hãy chạy npm run worker trên Mac.'
@@ -192,8 +207,7 @@ function searchView(request) {
     : scan ? `Đã tra ${companyTotal} công ty · quét ${scanSuccess}/${scan.job.items.length} profile liên hệ thành công`
     : `Đã tra ${companyTotal} công ty · không tìm thấy profile liên hệ để quét`;
   return { id: request.id, keyword: request.keyword, createdAt: request.createdAt,
-    phase: request.status, queuePosition,
-    active: ['queued', 'running'].includes(request.status) || request.contactBatch?.status === 'running' || !!(scan && scan.job.status !== 'done'),
+    phase: request.status, stage, progress, queuePosition, active,
     workerOnline, contactBatch: request.contactBatch || null,
     scanBatch: scan ? { jobId: scan.job.id, status: scan.job.status, total: scan.job.items.length, completed: scanDone } : null,
     status, companies: scan?.companies || request.companies };
@@ -229,6 +243,24 @@ function searchInProgress(request) {
   if (request.status === 'running' || request.contactBatch?.status === 'running') return true;
   const scanJob = state.jobs.find(job => job.id === request.scanJobId);
   return !!scanJob && scanJob.status !== 'done';
+}
+function scanProgress(job) {
+  const completed = job.items.filter(item => ['done', 'error'].includes(item.status)).length;
+  return { total: job.items.length, completed, succeeded: job.items.filter(item => item.status === 'done').length,
+    failed: job.items.filter(item => item.status === 'error').length, queued: job.items.filter(item => item.status === 'queued').length };
+}
+function hubStatus() {
+  const workerOnline = Date.now() - (state.worker?.heartbeat || 0) < 15000;
+  const activeSearch = state.searchRequests.find(searchInProgress);
+  const queuedSearches = state.searchRequests.filter(request => request.status === 'queued').length;
+  const activeScans = state.jobs.filter(job => job.status !== 'done');
+  const queuedProfiles = activeScans.reduce((count, job) => count + job.items.filter(item => item.status === 'queued').length, 0);
+  const workPending = !!activeSearch || queuedSearches > 0 || activeScans.length > 0;
+  return { service: 'fscout-hub', state: storageError ? 'degraded' : state.paused ? 'paused' : !workerOnline && workPending ? 'waiting_for_worker' : workPending ? 'busy' : 'idle',
+    storageHealthy: !storageError, workerOnline, paused: state.paused,
+    queue: { searches: queuedSearches, scanJobs: activeScans.length, profiles: queuedProfiles },
+    currentSearch: activeSearch ? { id: activeSearch.id, keyword: activeSearch.keyword, stage: searchView(activeSearch).stage } : null,
+    checkedAt: Date.now() };
 }
 const csvCell = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
 const COLS = ['url', 'status', 'name', 'headline', 'connections', 'about', 'experience', 'error', 'meta'];
@@ -388,12 +420,13 @@ const server = http.createServer(async (req, res) => {
     const key = req.headers['x-api-key'] || u.searchParams.get('key');
     if (!eq(key, API_KEY)) return send(res, 401, { error: 'Sai hoặc thiếu x-api-key' });
     if (p.startsWith('/v1/') && !eq(req.headers['x-api-key'], API_KEY)) return send(res, 401, { error: 'Cần header x-api-key' });
+    if (req.method === 'GET' && p === '/v1/status') return send(res, 200, hubStatus());
     if (req.method === 'POST' && p === '/v1/searches') {
       const queued = queueSearch(await readBody(req));
       return queued.error ? send(res, queued.code, { error: queued.error }) : send(res, 202, { id: queued.request.id, queuePosition: searchView(queued.request).queuePosition, statusUrl: `${BASE}/v1/searches/${queued.request.id}` });
     }
     if (req.method === 'GET' && p === '/v1/searches')
-      return send(res, 200, state.searchRequests.map(request => ({ id: request.id, keyword: request.keyword, createdAt: request.createdAt, status: request.status, active: searchView(request).active, queuePosition: searchView(request).queuePosition, scanJobId: request.scanJobId || null })));
+      return send(res, 200, state.searchRequests.map(request => { const view = searchView(request); return { id: request.id, keyword: request.keyword, createdAt: request.createdAt, stage: view.stage, progress: view.progress, active: view.active, queuePosition: view.queuePosition, scanJobId: request.scanJobId || null }; }));
     const searchMatch = p.match(/^\/v1\/searches\/(search_[a-z0-9]+)$/);
     if (req.method === 'GET' && searchMatch) {
       const request = state.searchRequests.find(item => item.id === searchMatch[1]);
@@ -408,7 +441,7 @@ const server = http.createServer(async (req, res) => {
     const scanMatch = p.match(/^\/v1\/scans\/(job_[a-z0-9]+)$/);
     if (req.method === 'GET' && scanMatch) {
       const job = state.jobs.find(item => item.id === scanMatch[1]);
-      return job ? send(res, 200, { id: job.id, label: job.label, status: job.status, createdAt: job.createdAt, results: job.items.map(item => flat(job, item)) }) : send(res, 404, { error: 'Không thấy job' });
+      return job ? send(res, 200, { id: job.id, label: job.label, status: job.status, active: job.status !== 'done', progress: scanProgress(job), createdAt: job.createdAt, results: job.items.map(item => flat(job, item)) }) : send(res, 404, { error: 'Không thấy job' });
     }
     const scanCsvMatch = p.match(/^\/v1\/scans\/(job_[a-z0-9]+)\/csv$/);
     if (req.method === 'GET' && scanCsvMatch) {
