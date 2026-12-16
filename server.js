@@ -416,7 +416,8 @@ const server = http.createServer(async (req, res) => {
         if (b.type === 'scan') { const j = addJob({ ...b, source: 'app' }); return send(res, 200, { jobId: j.id }); }
         if (b.type === 'pause') { state.paused = true; state.pauseReason = b.reason || 'Tạm dừng thủ công'; }
         if (b.type === 'resume') { state.paused = false; state.pauseReason = ''; }
-        if (b.type === 'retry') for (const j of state.jobs) for (const i of j.items) if (i.status === 'error' && (!b.jobId || j.id === b.jobId)) { i.status = 'queued'; j.status = 'queued'; }
+        if (b.type === 'retry') for (const j of state.jobs) for (const i of j.items)
+          if (i.status === 'error' && (!b.jobId || j.id === b.jobId) && (!Array.isArray(b.urls) || b.urls.includes(i.url))) { i.status = 'queued'; i.error = ''; j.status = 'queued'; }
         if (b.type === 'requeue') for (const j of state.jobs) for (const i of j.items) if (b.urls?.includes(i.url) && i.status === 'done') { i.status = 'queued'; i.result = null; j.status = 'queued'; }
         if (b.type === 'clear') state.jobs = state.jobs.filter(j => j.status !== 'done');
         if (b.type === 'cancel') state.jobs = state.jobs.filter(j => j.id !== b.jobId);
