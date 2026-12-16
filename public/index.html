@@ -80,9 +80,9 @@ a:focus-visible,input:focus-visible,summary:focus-visible,button:focus-visible{o
 .history-list{flex:1;overflow:auto;display:grid;align-content:start;gap:4px}
 .history-item{display:block;width:100%;padding:12px 10px;text-align:left;border:0;border-radius:8px;background:transparent;color:var(--text);font:inherit;cursor:pointer}
 .history-item[aria-current="true"]{background:var(--panel-raised)}
-.history-keyword{display:block;font-size:13px;font-weight:600;line-height:1.4;overflow-wrap:anywhere}
+.history-keyword{display:block;font-size:13px;font-weight:600;line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .history-meta,.history-preview{display:block;margin-top:5px;color:var(--muted);font-size:11px;line-height:1.45;overflow-wrap:anywhere}
-.history-preview{color:var(--text)}
+.history-preview{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .history-more{min-height:38px;margin:10px 4px 0;border:1px solid var(--border-strong);border-radius:8px;background:var(--panel);color:var(--text);font:inherit;font-size:12px;cursor:pointer}
 .history-more[hidden],.sidebar-backdrop[hidden]{display:none}
 .history-error{padding:10px;color:var(--red);font-size:12px}
@@ -159,11 +159,9 @@ function renderHistory(){
     const button=el('button','history-item');
     button.type='button';button.setAttribute('aria-current',item.id===searchId?'true':'false');
     button.append(el('span','history-keyword',item.keyword));
-    const date=new Date(item.createdAt).toLocaleString('vi-VN',{dateStyle:'short',timeStyle:'short'});
-    const state=item.status==='active'?'Đang xử lý':item.status==='error'?'Có lỗi':'Hoàn tất';
-    button.append(el('span','history-meta',`${date} · ${state} · ${item.companyCount} công ty · ${item.scannedCount} profile`));
-    if(item.companies?.length)button.append(el('span','history-preview',item.companies.join(', ')+(item.companyCount>item.companies.length?'…':'')));
-    for(const profile of item.profiles||[])button.append(el('span','history-meta',`↳ ${profile.name}${profile.headline?' · '+profile.headline:''}`));
+    const found=item.companies?.length?item.companies.join(', ')+(item.companyCount>item.companies.length?'…':''):item.status==='active'?'Đang tìm…':item.status==='error'?'Có lỗi':'Chưa tìm thấy';
+    const preview=el('span','history-preview',found);
+    preview.title=found;button.append(preview);
     button.addEventListener('click',()=>openSearch(item.id));
     return button;
   });
