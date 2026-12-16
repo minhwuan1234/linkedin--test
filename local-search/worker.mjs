@@ -1,5 +1,6 @@
 import { searchCompanies } from './search.mjs';
 import { scanProfile } from './profile-scan.mjs';
+import { scanWithRetry, userFacingError } from './retry-scan.mjs';
 
 const hub = process.env.FSCOUT_HUB_URL?.replace(/\/+$/, '');
 const key = process.env.FSCOUT_WORKER_KEY;
@@ -32,8 +33,10 @@ while (true) {
         post('/worker/heartbeat', { info: 'profile-scan' }).catch(error => console.error('Heartbeat:', error.message));
       }, 10000);
       let result;
-      try { result = { status: 'done', result: await scanProfile(profile.url) }; }
-      catch (error) { result = { status: 'error', error: error.message }; }
+      try { result = { status: 'done', result: await scanWithRetry(profile.url, scanProfile, {
+        onRetry: attempt => console.warn(`Kết nối LinkedIn bị ngắt, thử lại profile lần ${attempt + 1}/3: ${profile.url}`)
+      }) }; }
+      catch (error) { console.error('Lỗi quét profile:', error); result = { status: 'error', error: userFacingError(error) }; }
       finally { clearInterval(heartbeat); }
       await post('/worker/result', { jobId: profile.jobId, idx: profile.idx, ...result });
       console.log(result.error || `Đã quét ${profile.url}`);
@@ -45,7 +48,7 @@ while (true) {
     }, 10000);
     let result;
     try { result = { companies: await searchCompanies(item.keyword, companies => console.log('Đã mở', companies.length, 'company')) }; }
-    catch (error) { result = { error: error.message }; }
+    catch (error) { console.error('Lỗi tìm công ty:', error); result = { error: userFacingError(error, 'search') }; }
     finally { clearInterval(heartbeat); }
     await post('/worker/search-result', { id: item.id, claimToken: item.claimToken, ...result });
     console.log(result.error || `Đã gửi ${result.companies.length} company`);
