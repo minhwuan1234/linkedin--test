@@ -10,6 +10,15 @@ const net = require('node:net');
 test('keyword searches wait in FIFO order and expose their queue position', async t => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fscout-queue-'));
   t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const profileUrl = 'https://www.linkedin.com/in/jane-doe/';
+  fs.writeFileSync(path.join(dataDir, 'state.json'), JSON.stringify({
+    searchRequests: [{ id: 'search_seed', keyword: 'animation', status: 'done', createdAt: Date.now() - 60000,
+      scanJobId: 'job_seed', companies: [{ url: 'https://www.linkedin.com/company/animation-jobs/', name: 'Animation Jobs', suggestedCompanies: [],
+        contact: { status: 'found', name: 'Jane Doe', url: profileUrl } }] }],
+    companySearches: [],
+    jobs: [{ id: 'job_seed', status: 'done', items: [{ url: profileUrl, status: 'done', result: { name: 'Jane Doe', headline: 'Founder and CEO', about: 'Studio founder', experience: [{ title: 'CEO', company: 'Animation Jobs' }] } }] }],
+    worker: {}
+  }));
   const probe = net.createServer();
   await new Promise(resolve => probe.listen(0, '127.0.0.1', resolve));
   const port = probe.address().port;
@@ -30,6 +39,21 @@ test('keyword searches wait in FIFO order and expose their queue position', asyn
     const response = await fetch(base + route, { method: 'POST', headers: { 'content-type': 'application/json', ...key }, body: JSON.stringify(body) });
     return { code: response.status, data: await response.json() };
   }
+  assert.equal((await fetch(base + '/api/history')).status, 401);
+  const history = await (await fetch(base + '/api/history', { headers: { 'x-api-key': 'test-api-key' } })).json();
+  const login = await fetch(base + '/api/history/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: 'test-api-key' }) });
+  assert.equal(login.status, 200);
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  assert.equal((await fetch(base + '/api/history', { headers: { cookie } })).status, 200);
+  assert.equal((await fetch(base + '/api/history', { headers: { cookie: cookie.slice(0, -1) + (cookie.endsWith('0') ? '1' : '0') } })).status, 401);
+  assert.equal(history.items[0].keyword, 'animation');
+  assert.equal(history.items[0].companyCount, 1);
+  assert.deepEqual(history.items[0].companies, ['Animation Jobs']);
+  assert.equal(history.items[0].profiles[0].name, 'Jane Doe');
+  assert.equal(history.items[0].profiles[0].headline, 'Founder and CEO');
+  assert.equal((await fetch(base + '/api/status?id=search_seed')).status, 401);
+  const stored = await (await fetch(base + '/api/status?id=search_seed', { headers: { 'x-api-key': 'test-api-key' } })).json();
+  assert.equal(stored.companies[0].contact.scan.result.about, 'Studio founder');
   const first = await post('/api/search', { keyword: 'alpha' });
   const second = await post('/api/search', { keyword: 'beta' });
   const third = await post('/api/search', { keyword: 'gamma' });
@@ -39,7 +63,8 @@ test('keyword searches wait in FIFO order and expose their queue position', asyn
   const claimedFirst = (await post('/worker/search-claim', {}, worker)).data.item;
   assert.equal(claimedFirst.id, first.data.id);
   assert.equal((await post('/worker/search-claim', {}, worker)).data.item, null);
-  const waiting = await (await fetch(base + '/api/status?id=' + second.data.id)).json();
+  assert.equal((await fetch(base + '/api/status?id=' + second.data.id)).status, 401);
+  const waiting = await (await fetch(base + '/api/status?id=' + second.data.id, { headers: { 'x-search-token': second.data.viewToken } })).json();
   assert.equal(waiting.phase, 'queued');
   assert.equal(waiting.queuePosition, 2);
   await post('/worker/search-result', { id: claimedFirst.id, claimToken: claimedFirst.claimToken, error: 'test completed' }, worker);
