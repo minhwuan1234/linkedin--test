@@ -6,32 +6,52 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { findPrimaryContact } = require('./apollo');
+const { createStore } = require('./storage');
 
 const PORT = Number(process.env.PORT || 8080);
 const API_KEY = process.env.API_KEY || '';        // cho app ngoài gửi job / đọc kết quả
 const WORKER_KEY = process.env.WORKER_KEY || '';  // cho worker trên Mac
 const APOLLO_API_KEY = process.env.APOLLO_API_KEY || '';
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
-const DB = path.join(DATA_DIR, 'state.json');
-fs.mkdirSync(DATA_DIR, { recursive: true });
+const store = createStore({ databaseUrl: process.env.DATABASE_URL || '', dataDir: DATA_DIR });
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 let state = { jobs: [], companySearches: [], searchRequests: [], paused: false, pauseReason: '', worker: {} };
-try { state = { ...state, ...JSON.parse(fs.readFileSync(DB, 'utf8')) }; } catch {}
-if (!Array.isArray(state.companySearches)) state.companySearches = [];
-if (!Array.isArray(state.searchRequests)) state.searchRequests = [];
-for (const search of state.searchRequests) for (const company of search.companies || []) {
-  if (company.contact?.status === 'pending') company.contact = { status: 'error', error: 'Lượt tra Apollo bị ngắt; hãy thử lại.' };
+let changedVersion = 0, savedVersion = 0, flushPromise = null, storageError = '';
+const save = () => { changedVersion++; };
+async function flush() {
+  if (flushPromise) return flushPromise;
+  if (savedVersion === changedVersion) return;
+  flushPromise = (async () => {
+    while (savedVersion < changedVersion) {
+      const version = changedVersion;
+      await store.write(JSON.parse(JSON.stringify(state)));
+      savedVersion = version; storageError = '';
+    }
+  })().catch(error => { storageError = error.message; log('Lỗi lưu database:', error.message); })
+    .finally(() => { flushPromise = null; });
+  return flushPromise;
 }
-for (const search of state.searchRequests) {
-  if (search.contactBatch?.status === 'running') search.contactBatch.status = 'error';
+setInterval(() => { void flush(); }, 1000);
+async function loadState() {
+  const stored = await store.load();
+  if (stored) state = { ...state, ...stored };
+  if (!Array.isArray(state.jobs)) state.jobs = [];
+  if (!Array.isArray(state.companySearches)) state.companySearches = [];
+  if (!Array.isArray(state.searchRequests)) state.searchRequests = [];
+  let recovered = false;
+  for (const search of state.searchRequests) {
+    if (search.status === 'running') { search.status = 'queued'; search.claimToken = null; recovered = true; }
+    if (search.contactBatch?.status === 'running') { search.contactBatch.status = 'error'; search.contactBatch.error = 'Lượt tra Apollo bị ngắt; hãy thử lại.'; recovered = true; }
+    for (const company of search.companies || []) for (const item of [company, ...(company.suggestedCompanies || [])])
+      if (item.contact?.status === 'pending') { item.contact = { status: 'error', error: 'Lượt tra Apollo bị ngắt; hãy thử lại.' }; recovered = true; }
+  }
+  for (const search of state.companySearches) for (const company of search.companies || []) for (const item of [company, ...(company.suggestedCompanies || [])])
+    if (item.contact?.status === 'pending') { item.contact = { status: 'error', error: 'Lượt tra Apollo bị ngắt; hãy thử lại.' }; recovered = true; }
+  for (const job of state.jobs) for (const item of job.items || []) if (item.status === 'running') { item.status = 'queued'; job.status = 'queued'; recovered = true; }
+  if (Object.keys(state.worker || {}).length) { state.worker = {}; recovered = true; }
+  if (recovered) { save(); await flush(); }
 }
-for (const search of state.companySearches) for (const company of search.companies || []) {
-  if (company.contact?.status === 'pending') company.contact = { status: 'error', error: 'Lượt tra Apollo bị ngắt; hãy thử lại.' };
-}
-let dirty = false;
-const save = () => { dirty = true; };
-setInterval(() => { if (!dirty) return; dirty = false; fs.writeFileSync(DB + '.tmp', JSON.stringify(state)); fs.renameSync(DB + '.tmp', DB); }, 1000);
 
 // item đang "running" quá 10 phút mà worker không trả kết quả → trả về hàng đợi
 setInterval(() => {
@@ -244,7 +264,7 @@ const ui = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8')
 const openApi = JSON.parse(fs.readFileSync(path.join(__dirname, 'openapi.json'), 'utf8'));
 const sendHtml = (res, html) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); res.end(html); };
 
-http.createServer(async (req, res) => {
+const server = http.createServer(async (req, res) => {
   try {
     if (req.method === 'OPTIONS') return send(res, 204);
     const u = new URL(req.url, 'http://x');
@@ -252,7 +272,7 @@ http.createServer(async (req, res) => {
     const w = state.worker || {};
     if (req.method === 'GET' && p === '/') return sendHtml(res, ui);
     if (req.method === 'GET' && p === '/openapi.json') return send(res, 200, openApi);
-    if (p === '/health') return send(res, 200, { ok: true, service: 'fscout-hub', paused: state.paused, pauseReason: state.pauseReason, workerOnline: Date.now() - (w.heartbeat || 0) < 60000, queued: state.jobs.reduce((n, j) => n + j.items.filter(i => i.status === 'queued').length, 0) });
+    if (p === '/health') return send(res, 200, { ok: !storageError, service: 'fscout-hub', storage: store.kind, storageHealthy: !storageError, paused: state.paused, pauseReason: state.pauseReason, workerOnline: Date.now() - (w.heartbeat || 0) < 60000, queued: state.jobs.reduce((n, j) => n + j.items.filter(i => i.status === 'queued').length, 0) });
     if (req.method === 'POST' && p === '/api/search') {
       const queued = queueSearch(await readBody(req));
       return queued.error ? send(res, queued.code, { error: queued.error }) : send(res, 202, { id: queued.request.id });
@@ -408,4 +428,13 @@ http.createServer(async (req, res) => {
     if (m && req.method === 'DELETE') { state.jobs = state.jobs.filter(x => x.id !== m[1]); save(); return send(res, 200, { ok: true }); }
     send(res, 404, { error: 'Not found' });
   } catch (e) { send(res, 400, { error: e.message }); }
-}).listen(PORT, () => log(`fscout-hub on :${PORT}`, API_KEY ? '' : '(CẢNH BÁO: chưa đặt API_KEY)', WORKER_KEY ? '' : '(CẢNH BÁO: chưa đặt WORKER_KEY)'));
+});
+loadState().then(() => {
+  server.listen(PORT, () => log(`fscout-hub on :${PORT}`, `storage=${store.kind}`, API_KEY ? '' : '(CẢNH BÁO: chưa đặt API_KEY)', WORKER_KEY ? '' : '(CẢNH BÁO: chưa đặt WORKER_KEY)'));
+}).catch(async error => { log('Không mở được database:', error.message); await store.close().catch(() => {}); process.exit(1); });
+process.once('SIGTERM', async () => {
+  server.close();
+  await flush();
+  await store.close();
+  process.exit(storageError ? 1 : 0);
+});
