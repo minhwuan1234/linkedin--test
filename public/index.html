@@ -130,6 +130,9 @@ const sidebarBackdrop=document.querySelector('#sidebar-backdrop');
 let timer,searchId,lastRendered='';
 let openedProfiles=new Set();
 let historyItems=[],historyNextOffset=null;
+function readableError(error){
+  return /Failed to fetch|NetworkError|Load failed/i.test(error?.message||'')?'Không kết nối được F.Scout. Hãy thử lại.':error?.message||'Có lỗi xảy ra. Hãy thử lại.';
+}
 function el(tag,className,text){
   const node=document.createElement(tag);
   if(className)node.className=className;
@@ -172,7 +175,7 @@ async function loadHistory(reset=false){
     historyNextOffset=data.nextOffset;
     renderHistory();
   }catch(error){
-    if(!historyItems.length)historyList.replaceChildren(el('div','history-error',error.message));
+    if(!historyItems.length)historyList.replaceChildren(el('div','history-error',readableError(error)));
   }
 }
 sidebarToggle.addEventListener('click',()=>{
@@ -308,7 +311,7 @@ form.addEventListener('submit',async event=>{
     if(!response.ok)throw Error(data.error||'Không tìm được kết quả');
     input.value='';
     await openSearch(data.id);
-  }catch(error){status.textContent=error.message;queueNotice.hidden=true;input.disabled=false}
+  }catch(error){status.textContent=readableError(error);queueNotice.hidden=true;input.disabled=false}
 });
 async function openSearch(id){
   clearInterval(timer);timer=null;searchId=id;lastRendered='';openedProfiles=new Set();
@@ -340,7 +343,7 @@ async function poll(){
     return data.active;
   }catch(error){
     if(searchId!==id)return false;
-    status.textContent=error.message;queueNotice.hidden=true;clearInterval(timer);timer=null;input.disabled=false;
+    status.textContent=readableError(error);queueNotice.hidden=true;clearInterval(timer);timer=null;input.disabled=false;
     return false;
   }
 }
