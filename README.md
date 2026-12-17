@@ -83,6 +83,7 @@ FSCOUT_HUB_URL="https://your-hub.example" FSCOUT_WORKER_KEY="your-worker-key" np
 
 Đặt thêm `FSCOUT_BROWSER_PROFILE` nếu dùng phiên prototype cũ. Mac cần bật và giữ worker chạy để tìm kiếm và quét profile từ UI Railway hoàn tất. Không chạy hai worker cùng dùng một `.browser-profile` vì Chromium chỉ cho một tiến trình mở profile đó tại một thời điểm. Có thể xem job và CSV qua `/jobs/:id` và `/jobs/:id/csv` với `x-api-key`.
 Nếu LinkedIn ngắt kết nối khi mở profile, worker thử lại tối đa ba lần rồi mới báo lỗi. Các lỗi gửi về UI được viết thành câu ngắn dễ hiểu. Worker ghi lỗi kỹ thuật trong Terminal để chẩn đoán khi cần. Sau khi cập nhật mã worker trên Mac, cần khởi động lại `npm run worker` để dùng cách xử lý mới.
+Worker chờ ít nhất 5 giây sau khi hoàn tất một profile trước khi mở profile tiếp theo. Khoảng nghỉ này áp dụng cho cả profile quét thành công và profile báo lỗi.
 
 Mở `http://127.0.0.1:4173`, nhập keyword rồi nhấn Enter. Kết quả hiển thị ngay trong UI. Nếu muốn tự động lưu kết quả lên Hub, đặt `FSCOUT_HUB_URL` và `FSCOUT_API_KEY` trước khi chạy UI, ví dụ:
 
