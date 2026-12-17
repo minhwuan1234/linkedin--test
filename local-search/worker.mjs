@@ -22,6 +22,7 @@ async function post(path, body = {}) {
 await post('/worker/heartbeat', { info: 'company-search' });
 console.log(`Đã kết nối F.Scout Hub: ${hub}`);
 
+let lastProfileScanFinishedAt = 0;
 while (true) {
   try {
     const { item } = await post('/worker/search-claim');
@@ -33,12 +34,17 @@ while (true) {
         post('/worker/heartbeat', { info: 'profile-scan' }).catch(error => console.error('Heartbeat:', error.message));
       }, 10000);
       let result;
-      try { result = { status: 'done', result: await scanWithRetry(profile.url, scanProfile, {
+      try {
+        const remaining = 5000 - (Date.now() - lastProfileScanFinishedAt);
+        if (lastProfileScanFinishedAt && remaining > 0) await pause(remaining);
+        result = { status: 'done', result: await scanWithRetry(profile.url, scanProfile, {
         onRetry: attempt => console.warn(`Kết nối LinkedIn bị ngắt, thử lại profile lần ${attempt + 1}/3: ${profile.url}`)
-      }) }; }
+        }) };
+      }
       catch (error) { console.error('Lỗi quét profile:', error); result = { status: 'error', error: userFacingError(error) }; }
       finally { clearInterval(heartbeat); }
       await post('/worker/result', { jobId: profile.jobId, idx: profile.idx, ...result });
+      lastProfileScanFinishedAt = Date.now();
       console.log(result.error || `Đã quét ${profile.url}`);
       continue;
     }
